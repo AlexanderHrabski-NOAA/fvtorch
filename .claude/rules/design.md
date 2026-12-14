@@ -1,0 +1,72 @@
+# Design
+
+Agreed architecture of `fvtorch`. Treat these as constraints. Raise a conflict
+rather than working around it.
+
+## Components
+
+Each is an abstract base class (`abc.ABC`) with interchangeable implementations.
+Compose them; do not subclass to combine behavior. `Simulation` assembles them in
+plain Python. No config framework.
+
+| Module | Concept | First implementation |
+|---|---|---|
+| `mesh` | Local block geometry | `CartesianMesh` |
+| `systems` | The physics (`systems.shallow_water`) | `ShallowWater` |
+| `reconstruction` | Cell values to interface states; limiters | `PiecewiseConstant`, `MUSCL` (minmod) |
+| `riemann` | Interface flux | `Rusanov` |
+| `boundary` | Ghost values on physical faces | `Reflective`, `ZeroGradient`, `Dirichlet` |
+| `decomposition` | Ranks, halo exchange, global reductions | `SerialDecomposition`, `CartesianDecomposition` |
+| `rhs` | Monolithic `rhs(U)` and `max_dt` | `FiniteVolume` |
+| `time` | Time integrators | `SSPRK2` |
+| `initial` | Initial conditions | dam break, lake at rest |
+| `simulation` | Assembly and time loop | `Simulation` |
+
+Output, diagnostics, IMEX, and operator splitting are out of scope for now.
+
+## State and ownership
+
+- State is one tensor `U[nvar, *spatial]` of conservative variables: variables
+  first, physical dimensions last, x fastest, interior cells only. Ghost cells are
+  derived data and exist only transiently inside the RHS.
+- Only `Simulation` owns the current `U`. Every other component is stateless
+  with respect to `U`.
+- Only the integrator tracks time, as a device tensor. A non-autonomous source
+  would change the RHS signature, not the state.
+- A function that returns a tensor gives up ownership of it. Objects shared across
+  components (mesh, system, static fields) are immutable after setup.
+- Static fields (e.g. bathymetry) are declared by the System, instantiated at setup
+  from the mesh, owned by the RHS, and passed explicitly into the compiled core.
+  Initial conditions may read them.
+- The integrator calls one RHS object once per stage. It never builds RHSs.
+
+## Numerics
+
+- Solve conservation equations strictly. Reconstruct primitives from the
+  conservative state, then convert interface states back to conservative form
+  before the Riemann solver.
+- Spatial accuracy is second order (MUSCL). Time integrators are SSP Runge-Kutta.
+- The scheme is unsplit and dimension-by-dimension. Corner ghost cells are never
+  needed.
+- Code is dimension-generic. Never assume 1D or 2D.
+- Directions use physics order (x=0, y=1). Only `Mesh` translates a direction to a
+  tensor axis. No other code writes spatial axis numbers or slice literals.
+- A reconstruction declares its stencil width. Halo and ghost sizes derive from it.
+- Boundary conditions return ghost slabs. They never write into the state.
+  Systems supply reflection signs so boundary conditions stay system-agnostic.
+- Periodic boundaries are a neighbor relation in the decomposition, not a
+  boundary condition.
+- Flat bottom first. Bathymetry follows as a static field.
+
+## Distributed execution
+
+- Every rank holds only its local block. Meshes use global coordinates.
+- All inter-rank communication goes through `Decomposition`. Numerics code never
+  calls `torch.distributed` directly, and every communication it uses is
+  autograd-aware.
+- Halo exchange is split into begin and finish phases. Communication buffers are
+  allocated per call.
+- The decomposition is built from the launcher environment: `torchrun`, SLURM, MPI,
+  or serial.
+- Communication runs eagerly outside the compiled region. The compiled core is a
+  pure function of tensors.
