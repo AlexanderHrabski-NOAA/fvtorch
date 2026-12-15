@@ -80,6 +80,14 @@ class Mesh(abc.ABC):
         n = self.shape[d]
         return self.slab(d, 0, ng) if side == 0 else self.slab(d, ng + n, 2 * ng + n)
 
+    def edge(self, d: int, side: int, width: int) -> tuple[slice, ...]:
+        """Index of the ``width`` cells of an unpadded block nearest its low (``side=0``)
+        or high (``side=1``) face along ``d``."""
+        n = self.shape[d]
+        if not 1 <= width <= n:
+            raise ValueError(f"an edge of {width} cells does not fit in {n} cells")
+        return self.slab(d, 0, width) if side == 0 else self.slab(d, n - width, n)
+
     def face_stencil(self, d: int, ng: int, offset: int) -> tuple[slice, ...]:
         """Index of the cell ``offset`` places from each of the ``n + 1`` faces along ``d``.
 

@@ -17,7 +17,7 @@ framework.
 | `systems` | The physics (`systems.shallow_water`) | `ShallowWater` |
 | `reconstruction` | Cell values to interface states; limiters | `PiecewiseConstant`, `MUSCL` (minmod) |
 | `riemann` | Interface flux | `Rusanov` |
-| `boundary` | Ghost values on physical faces | `Reflective`, `ZeroGradient`, `Dirichlet` |
+| `boundary` | Ghost values on physical faces; `Boundaries` maps each face to its condition | `Reflective`, `ZeroGradient`, `Dirichlet` |
 | `decomposition` | Ranks, halo exchange, global reductions | `SerialDecomposition`, `CartesianDecomposition` |
 | `rhs` | Monolithic `rhs(U)` and `max_dt` | `FiniteVolume` |
 | `time` | Time integrators | `SSPRK2` |

@@ -124,6 +124,19 @@ def test_slabs_along_y_cut_the_second_spatial_axis():
     assert padded[mesh.ghost(1, side=1, ng=2)].shape == (1, 2, 4)
 
 
+def test_edge_slabs_are_the_block_cells_nearest_each_face():
+    mesh = CartesianMesh.whole((4,), (1.0,), (0.0,), (False,))
+    block = torch.arange(4.0).reshape(1, 4)  # unpadded
+    assert_close(block[mesh.edge(0, side=0, width=2)], torch.tensor([[0.0, 1.0]]))
+    assert_close(block[mesh.edge(0, side=1, width=2)], torch.tensor([[2.0, 3.0]]))
+
+
+def test_an_edge_wider_than_the_block_is_rejected():
+    mesh = CartesianMesh.whole((4,), (1.0,), (0.0,), (False,))
+    with pytest.raises(ValueError):
+        mesh.edge(0, side=0, width=5)
+
+
 def test_left_and_right_cells_straddle_each_face():
     mesh = CartesianMesh.whole((4,), (1.0,), (0.0,), (False,))
     padded = torch.arange(8.0).reshape(1, 8)  # 4 cells with 2 ghosts per side
