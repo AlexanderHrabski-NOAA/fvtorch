@@ -12,8 +12,9 @@ Ruff owns formatting, import order, and lint. These rules cover what it cannot.
 
 ## Dtype and device
 
-- Always pass `dtype` and `device` explicitly, taken from the mesh. Default
-  dtype is `float32`. Never rely on torch defaults.
+- Always pass `dtype` and `device` explicitly, taken from the `Runtime`, or
+  inherited from an input tensor (e.g. `torch.zeros_like`). Default dtype is
+  `float32`. Never rely on torch defaults.
 
 ## Torch conventions
 

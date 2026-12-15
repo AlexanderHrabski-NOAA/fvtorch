@@ -5,13 +5,15 @@ rather than working around it.
 
 ## Components
 
-Each is an abstract base class (`abc.ABC`) with interchangeable implementations.
-Compose them; do not subclass to combine behavior. `Simulation` assembles them in
-plain Python. No config framework.
+Each is an abstract base class (`abc.ABC`) with interchangeable implementations,
+except `runtime`, which is a single concrete class. Compose them; do not subclass
+to combine behavior. `Simulation` assembles them in plain Python. No config
+framework.
 
 | Module | Concept | First implementation |
 |---|---|---|
-| `mesh` | Local block geometry | `CartesianMesh` |
+| `runtime` | Process context: rank, world size, device, dtype | `Runtime` |
+| `mesh` | Global domain and the block of it this rank covers | `CartesianMesh` |
 | `systems` | The physics (`systems.shallow_water`) | `ShallowWater` |
 | `reconstruction` | Cell values to interface states; limiters | `PiecewiseConstant`, `MUSCL` (minmod) |
 | `riemann` | Interface flux | `Rusanov` |
@@ -34,7 +36,11 @@ Output, diagnostics, IMEX, and operator splitting are out of scope for now.
 - Only the integrator tracks time, as a device tensor. A non-autonomous source
   would change the RHS signature, not the state.
 - A function that returns a tensor gives up ownership of it. Objects shared across
-  components (mesh, system, static fields) are immutable after setup.
+  components (runtime, mesh, system, static fields) are immutable after setup.
+- The runtime is created once at startup and passed explicitly. It is the single
+  source of `device` and `dtype`. There is no global state.
+- The mesh holds no `device` or `dtype`. Its methods that create tensors take the
+  runtime.
 - Static fields (e.g. bathymetry) are declared by the System, instantiated at setup
   from the mesh, owned by the RHS, and passed explicitly into the compiled core.
   Initial conditions may read them.
@@ -54,19 +60,23 @@ Output, diagnostics, IMEX, and operator splitting are out of scope for now.
 - A reconstruction declares its stencil width. Halo and ghost sizes derive from it.
 - Boundary conditions return ghost slabs. They never write into the state.
   Systems supply reflection signs so boundary conditions stay system-agnostic.
-- Periodic boundaries are a neighbor relation in the decomposition, not a
-  boundary condition.
+- Periodicity is declared by the mesh (`periodic` per direction) and realized by the
+  decomposition as a neighbor relation, not a boundary condition. A face is a
+  physical boundary when its direction is not periodic and the block touches that
+  end of the domain.
 - Flat bottom first. Bathymetry follows as a static field.
 
 ## Distributed execution
 
-- Every rank holds only its local block. Meshes use global coordinates.
+- Every rank holds only its local block. Meshes use global coordinates. A mesh
+  knows the global domain and which block of it it covers.
 - All inter-rank communication goes through `Decomposition`. Numerics code never
   calls `torch.distributed` directly, and every communication it uses is
   autograd-aware.
 - Halo exchange is split into begin and finish phases. Communication buffers are
   allocated per call.
-- The decomposition is built from the launcher environment: `torchrun`, SLURM, MPI,
-  or serial.
+- The runtime reads the launcher environment (`torchrun`, SLURM, MPI, or serial)
+  and initializes the process group. The decomposition is built from the runtime
+  and the whole-domain mesh, and derives each rank's mesh with `Mesh.block`.
 - Communication runs eagerly outside the compiled region. The compiled core is a
   pure function of tensors.
