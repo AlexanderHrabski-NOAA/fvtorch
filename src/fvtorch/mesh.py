@@ -3,6 +3,7 @@
 import abc
 import dataclasses
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Self
 
@@ -95,9 +96,50 @@ class Mesh(abc.ABC):
         """Index of the upper face of each cell in a face array with ``n + 1`` faces."""
         return self.slab(d, 1, self.shape[d] + 1)
 
+    def vertex_to_cells(self, V: Tensor) -> Tensor:
+        """Mean of each cell's ``2**ndim`` corner values.
+
+        Parameters
+        ----------
+        V : Tensor, shape (nvar, *vertices)
+            Values at the vertices, ``n + 1`` per direction.
+
+        Returns
+        -------
+        Tensor, shape (nvar, *spatial)
+        """
+        return self._average_across(V, range(self.ndim))
+
+    def vertex_to_faces(self, V: Tensor, d: int) -> Tensor:
+        """Mean of the corner values of each face normal to ``d``.
+
+        Parameters
+        ----------
+        V : Tensor, shape (nvar, *vertices)
+            Values at the vertices, ``n + 1`` per direction.
+        d : int
+            Direction normal to the faces.
+
+        Returns
+        -------
+        Tensor
+            ``n + 1`` faces along ``d`` and ``n`` cells along every other direction.
+        """
+        return self._average_across(V, (e for e in range(self.ndim) if e != d))
+
+    def _average_across(self, V: Tensor, directions: Iterable[int]) -> Tensor:
+        """Average neighboring vertices along each of ``directions``, ``n + 1`` to ``n``."""
+        for e in directions:
+            V = 0.5 * (V[self.lower_faces(e)] + V[self.upper_faces(e)])
+        return V
+
     @abc.abstractmethod
     def coords(self, runtime: Runtime) -> tuple[Tensor, ...]:
         """Cell-center coordinates (x first), global, each of shape ``(*spatial)``."""
+
+    @abc.abstractmethod
+    def vertex_coords(self, runtime: Runtime) -> tuple[Tensor, ...]:
+        """Vertex coordinates (x first), global, ``n + 1`` points per direction."""
 
     @abc.abstractmethod
     def cell_volume(self, runtime: Runtime) -> Tensor:
@@ -165,12 +207,22 @@ class CartesianMesh(Mesh):
     def coords(self, runtime: Runtime) -> tuple[Tensor, ...]:
         """Cell-center coordinates (x first), each of shape ``(*spatial)``, dtype from
         ``runtime``."""
-        centers = [
-            o + (torch.arange(s, s + n, dtype=runtime.dtype, device=runtime.device) + 0.5) * dx
+        return self._grid(runtime, offset=0.5, extra=0)
+
+    def vertex_coords(self, runtime: Runtime) -> tuple[Tensor, ...]:
+        """Vertex coordinates (x first), ``n + 1`` points per direction, dtype from
+        ``runtime``."""
+        return self._grid(runtime, offset=0.0, extra=1)
+
+    def _grid(self, runtime: Runtime, offset: float, extra: int) -> tuple[Tensor, ...]:
+        """Points ``offset`` cells past each index, ``n + extra`` per direction."""
+        kwargs = {"dtype": runtime.dtype, "device": runtime.device}
+        points = [
+            o + (torch.arange(s, s + n + extra, **kwargs) + offset) * dx
             for s, n, dx, o in zip(self.start, self.shape, self.dx, self.origin, strict=True)
         ]
         # meshgrid's output axes follow its argument order; x must be the last axis.
-        return tuple(reversed(torch.meshgrid(*reversed(centers), indexing="ij")))
+        return tuple(reversed(torch.meshgrid(*reversed(points), indexing="ij")))
 
     def cell_volume(self, runtime: Runtime) -> Tensor:
         """Cell volume, a scalar tensor."""

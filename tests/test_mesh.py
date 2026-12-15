@@ -33,6 +33,30 @@ def test_coords_come_in_physics_order_with_x_varying_fastest():
     assert_close(y, torch.tensor([[5.0, 5.0, 5.0], [15.0, 15.0, 15.0]]))
 
 
+def test_vertices_lie_on_the_cell_faces():
+    mesh = CartesianMesh.whole((3,), (0.5,), (1.0,), (False,))
+    (x,) = mesh.vertex_coords(RUNTIME)
+    assert_close(x, torch.tensor([1.0, 1.5, 2.0, 2.5]))
+
+
+def test_block_vertices_are_global():
+    mesh = CartesianMesh.whole((4,), (1.0,), (0.0,), (False,)).block(start=(2,), shape=(2,))
+    (x,) = mesh.vertex_coords(RUNTIME)
+    assert_close(x, torch.tensor([2.0, 3.0, 4.0]))
+
+
+def test_vertex_to_cells_averages_the_corners_of_each_cell():
+    mesh = CartesianMesh.whole((2, 1), (1.0, 1.0), (0.0, 0.0), (False, False))
+    vertices = torch.tensor([[[0.0, 1.0, 2.0], [3.0, 4.0, 5.0]]])  # (1, ny + 1, nx + 1)
+    assert_close(mesh.vertex_to_cells(vertices), torch.tensor([[[2.0, 3.0]]]))
+
+
+def test_vertex_to_faces_averages_only_across_the_face():
+    mesh = CartesianMesh.whole((2, 1), (1.0, 1.0), (0.0, 0.0), (False, False))
+    vertices = torch.tensor([[[0.0, 1.0, 2.0], [3.0, 4.0, 5.0]]])  # (1, ny + 1, nx + 1)
+    assert_close(mesh.vertex_to_faces(vertices, 0), torch.tensor([[[1.5, 2.5, 3.5]]]))
+
+
 def test_block_coords_are_global():
     mesh = CartesianMesh.whole((4,), (1.0,), (0.0,), (False,)).block(start=(2,), shape=(2,))
     (x,) = mesh.coords(RUNTIME)

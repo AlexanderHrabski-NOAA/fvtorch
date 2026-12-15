@@ -43,7 +43,9 @@ Output, diagnostics, IMEX, and operator splitting are out of scope for now.
   runtime.
 - Static fields (e.g. bathymetry) are declared by the System, instantiated at setup
   from the mesh, owned by the RHS, and passed explicitly into the compiled core.
-  Initial conditions may read them.
+  Each is known on the block's own cells and on its faces in every direction, with
+  one value per face. Static fields have no ghost values. Initial conditions may
+  read them.
 - The integrator calls one RHS object once per stage. It never builds RHSs.
 
 ## Numerics
@@ -64,7 +66,11 @@ Output, diagnostics, IMEX, and operator splitting are out of scope for now.
   decomposition as a neighbor relation, not a boundary condition. A face is a
   physical boundary when its direction is not periodic and the block touches that
   end of the domain.
-- Flat bottom first. Bathymetry follows as a static field.
+- Ghost cells and halos hold primitive variables. Conversions between conservative
+  and primitive form take the static fields at the same points, so static fields
+  never need ghost values or halo exchange.
+- When static fields admit a steady state (e.g. lake at rest), the System chooses
+  primitives that are constant in that state, so reconstruction preserves it exactly.
 
 ## Distributed execution
 
