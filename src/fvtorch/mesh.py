@@ -1,0 +1,189 @@
+"""Structured meshes: the global domain, this rank's block of it, and index helpers."""
+
+import abc
+import dataclasses
+import math
+from dataclasses import dataclass
+from typing import Self
+
+import torch
+from torch import Tensor
+
+from fvtorch.runtime import Runtime
+
+
+class Mesh(abc.ABC):
+    """Logically rectangular block of cells within a global domain.
+
+    The state is ``U[nvar, *spatial]`` with x fastest, so direction ``d`` (x=0, y=1, ...)
+    is tensor axis ``ndim - d``. This class is the only place that translates a direction
+    to an axis, and it hands out slices so no other code writes one.
+
+    The index helpers act on the local block, padded with ``ng`` ghost cells along ``d``
+    only, since the scheme is unsplit and never needs corner ghosts. The geometry methods
+    are left to subclasses, which are frozen dataclasses.
+
+    Attributes
+    ----------
+    global_shape : tuple of int
+        Cells per direction in the whole domain, in physics order (x first).
+    start : tuple of int
+        Global index of this block's first cell in each direction.
+    shape : tuple of int
+        Cells per direction in this block.
+    periodic : tuple of bool
+        Whether the domain wraps around in each direction. The decomposition reads it to
+        connect neighbors.
+    """
+
+    global_shape: tuple[int, ...]
+    start: tuple[int, ...]
+    shape: tuple[int, ...]
+    periodic: tuple[bool, ...]
+
+    @property
+    def ndim(self) -> int:
+        """Number of spatial dimensions."""
+        return len(self.shape)
+
+    def block(self, start: tuple[int, ...], shape: tuple[int, ...]) -> Self:
+        """The same domain restricted to cells ``start`` to ``start + shape``."""
+        return dataclasses.replace(self, start=start, shape=shape)
+
+    def physical(self, d: int, side: int) -> bool:
+        """Whether the low (``side=0``) or high (``side=1``) face along ``d`` is a
+        physical boundary: not periodic and at the end of the domain."""
+        if side == 0:
+            at_end = self.start[d] == 0
+        else:
+            at_end = self.start[d] + self.shape[d] == self.global_shape[d]
+        return at_end and not self.periodic[d]
+
+    def axis(self, d: int) -> int:
+        """Axis of ``U`` along direction ``d``."""
+        # Axis 0 is the variables and x is the fastest, i.e. last, spatial axis.
+        return self.ndim - d
+
+    def slab(self, d: int, start: int, stop: int) -> tuple[slice, ...]:
+        """Index selecting ``start:stop`` along direction ``d`` and everything else."""
+        index = [slice(None)] * (self.ndim + 1)
+        index[self.axis(d)] = slice(start, stop)
+        return tuple(index)
+
+    def interior(self, d: int, ng: int) -> tuple[slice, ...]:
+        """Index of the interior cells of an array padded by ``ng`` along ``d``."""
+        return self.slab(d, ng, ng + self.shape[d])
+
+    def ghost(self, d: int, side: int, ng: int) -> tuple[slice, ...]:
+        """Index of the low (``side=0``) or high (``side=1``) ghost cells along ``d``."""
+        n = self.shape[d]
+        return self.slab(d, 0, ng) if side == 0 else self.slab(d, ng + n, 2 * ng + n)
+
+    def left_cells(self, d: int, ng: int) -> tuple[slice, ...]:
+        """Index of the cell to the left of each of the ``n + 1`` faces along ``d``."""
+        return self.slab(d, ng - 1, ng + self.shape[d])
+
+    def right_cells(self, d: int, ng: int) -> tuple[slice, ...]:
+        """Index of the cell to the right of each of the ``n + 1`` faces along ``d``."""
+        return self.slab(d, ng, ng + self.shape[d] + 1)
+
+    def lower_faces(self, d: int) -> tuple[slice, ...]:
+        """Index of the lower face of each cell in a face array with ``n + 1`` faces."""
+        return self.slab(d, 0, self.shape[d])
+
+    def upper_faces(self, d: int) -> tuple[slice, ...]:
+        """Index of the upper face of each cell in a face array with ``n + 1`` faces."""
+        return self.slab(d, 1, self.shape[d] + 1)
+
+    @abc.abstractmethod
+    def coords(self, runtime: Runtime) -> tuple[Tensor, ...]:
+        """Cell-center coordinates (x first), global, each of shape ``(*spatial)``."""
+
+    @abc.abstractmethod
+    def cell_volume(self, runtime: Runtime) -> Tensor:
+        """Cell volume, broadcastable against ``(*spatial)``."""
+
+    @abc.abstractmethod
+    def face_area(self, d: int, runtime: Runtime) -> Tensor:
+        """Area of the faces normal to direction ``d``, broadcastable against the faces."""
+
+    @abc.abstractmethod
+    def length_scale(self, d: int, runtime: Runtime) -> Tensor:
+        """Cell width along direction ``d``, broadcastable against ``(*spatial)``."""
+
+
+@dataclass(frozen=True)
+class CartesianMesh(Mesh):
+    """Uniform Cartesian block.
+
+    Parameters
+    ----------
+    global_shape : tuple of int
+        Cells per direction in the whole domain, in physics order (x first).
+    dx : tuple of float
+        Cell width per direction.
+    origin : tuple of float
+        Coordinates of the domain's lower corner.
+    periodic : tuple of bool
+        Whether the domain wraps around in each direction.
+    start : tuple of int
+        Global index of this block's first cell in each direction.
+    shape : tuple of int
+        Cells per direction in this block.
+    """
+
+    global_shape: tuple[int, ...]
+    dx: tuple[float, ...]
+    origin: tuple[float, ...]
+    periodic: tuple[bool, ...]
+    start: tuple[int, ...]
+    shape: tuple[int, ...]
+
+    @classmethod
+    def whole(
+        cls,
+        global_shape: tuple[int, ...],
+        dx: tuple[float, ...],
+        origin: tuple[float, ...],
+        periodic: tuple[bool, ...],
+    ) -> Self:
+        """Mesh whose block is the entire domain."""
+        return cls(global_shape, dx, origin, periodic, (0,) * len(global_shape), global_shape)
+
+    def __post_init__(self) -> None:
+        fields = (self.global_shape, self.dx, self.origin, self.periodic, self.start, self.shape)
+        if len({len(f) for f in fields}) != 1:
+            raise ValueError("every per-direction tuple needs one entry per direction")
+        if any(n < 1 for n in self.shape):
+            raise ValueError("every direction needs at least one cell")
+        if any(
+            s < 0 or s + n > g
+            for s, n, g in zip(self.start, self.shape, self.global_shape, strict=True)
+        ):
+            raise ValueError("the block must lie inside the domain")
+
+    def coords(self, runtime: Runtime) -> tuple[Tensor, ...]:
+        """Cell-center coordinates (x first), each of shape ``(*spatial)``, dtype from
+        ``runtime``."""
+        centers = [
+            o + (torch.arange(s, s + n, dtype=runtime.dtype, device=runtime.device) + 0.5) * dx
+            for s, n, dx, o in zip(self.start, self.shape, self.dx, self.origin, strict=True)
+        ]
+        # meshgrid's output axes follow its argument order; x must be the last axis.
+        return tuple(reversed(torch.meshgrid(*reversed(centers), indexing="ij")))
+
+    def cell_volume(self, runtime: Runtime) -> Tensor:
+        """Cell volume, a scalar tensor."""
+        return _scalar(math.prod(self.dx), runtime)
+
+    def face_area(self, d: int, runtime: Runtime) -> Tensor:
+        """Area of the faces normal to ``d`` (1 in 1D), a scalar tensor."""
+        return _scalar(math.prod(w for e, w in enumerate(self.dx) if e != d), runtime)
+
+    def length_scale(self, d: int, runtime: Runtime) -> Tensor:
+        """Cell width ``dx[d]``, a scalar tensor."""
+        return _scalar(self.dx[d], runtime)
+
+
+def _scalar(value: float, runtime: Runtime) -> Tensor:
+    return torch.tensor(value, dtype=runtime.dtype, device=runtime.device)
