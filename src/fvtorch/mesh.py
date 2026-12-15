@@ -80,13 +80,24 @@ class Mesh(abc.ABC):
         n = self.shape[d]
         return self.slab(d, 0, ng) if side == 0 else self.slab(d, ng + n, 2 * ng + n)
 
+    def face_stencil(self, d: int, ng: int, offset: int) -> tuple[slice, ...]:
+        """Index of the cell ``offset`` places from each of the ``n + 1`` faces along ``d``.
+
+        Offset ``-1`` is the cell to the left (lower along ``d``) of each face and ``0``
+        the cell to the right, so ``-ng <= offset < ng`` in an array padded by ``ng``.
+        """
+        if not -ng <= offset < ng:
+            raise ValueError(f"offset {offset} reaches past {ng} ghost cells")
+        start = ng + offset
+        return self.slab(d, start, start + self.shape[d] + 1)
+
     def left_cells(self, d: int, ng: int) -> tuple[slice, ...]:
         """Index of the cell to the left of each of the ``n + 1`` faces along ``d``."""
-        return self.slab(d, ng - 1, ng + self.shape[d])
+        return self.face_stencil(d, ng, -1)
 
     def right_cells(self, d: int, ng: int) -> tuple[slice, ...]:
         """Index of the cell to the right of each of the ``n + 1`` faces along ``d``."""
-        return self.slab(d, ng, ng + self.shape[d] + 1)
+        return self.face_stencil(d, ng, 0)
 
     def lower_faces(self, d: int) -> tuple[slice, ...]:
         """Index of the lower face of each cell in a face array with ``n + 1`` faces."""

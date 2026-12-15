@@ -131,6 +131,19 @@ def test_left_and_right_cells_straddle_each_face():
     assert_close(padded[mesh.right_cells(0, ng=2)], torch.tensor([[2.0, 3.0, 4.0, 5.0, 6.0]]))
 
 
+def test_face_stencil_counts_cells_outward_from_each_face():
+    mesh = CartesianMesh.whole((4,), (1.0,), (0.0,), (False,))
+    padded = torch.arange(8.0).reshape(1, 8)  # 4 cells with 2 ghosts per side
+    assert_close(padded[mesh.face_stencil(0, 2, -2)], torch.tensor([[0.0, 1.0, 2.0, 3.0, 4.0]]))
+    assert_close(padded[mesh.face_stencil(0, 2, 1)], torch.tensor([[3.0, 4.0, 5.0, 6.0, 7.0]]))
+
+
+def test_a_face_stencil_offset_beyond_the_ghosts_is_rejected():
+    mesh = CartesianMesh.whole((4,), (1.0,), (0.0,), (False,))
+    with pytest.raises(ValueError):
+        mesh.face_stencil(0, 2, 2)
+
+
 def test_lower_and_upper_faces_bracket_each_cell():
     mesh = CartesianMesh.whole((4,), (1.0,), (0.0,), (False,))
     faces = torch.arange(5.0).reshape(1, 5)  # n + 1 faces
