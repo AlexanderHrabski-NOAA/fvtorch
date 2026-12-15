@@ -1,5 +1,4 @@
 import os
-import socket
 
 import torch
 import torch.distributed as dist
@@ -70,8 +69,5 @@ def _join_process_group(rank, port):
     runtime.close()
 
 
-def test_two_processes_join_one_process_group():
-    with socket.socket() as sock:  # ask the OS for a free port
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-    mp.spawn(_join_process_group, args=(port,), nprocs=2)
+def test_two_processes_join_one_process_group(free_port):
+    mp.spawn(_join_process_group, args=(free_port,), nprocs=2)
