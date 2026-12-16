@@ -8,7 +8,7 @@ from typing import Any, Self
 
 import torch
 import torch.distributed as dist
-import torch.distributed.nn.functional as dist_nn
+import torch.distributed._functional_collectives as funcol
 from torch import Tensor
 
 from fvtorch.mesh import Mesh
@@ -307,14 +307,13 @@ class CartesianDecomposition(Decomposition):
     def max(self, x: Tensor) -> Tensor:
         """Largest element of ``x`` over all ranks, a 0-dim tensor.
 
-        Gathers every rank's maximum rather than all-reducing with MAX, whose backward in
-        `torch.distributed.nn` reduces the gradients with MAX as well. The gradient reaches
-        only the elements equal to the global maximum, a subgradient at ties.
+        One all-reduce with MAX. The gradient reaches only the elements equal to the
+        global maximum, split evenly at ties, including ties across ranks.
         """
         local = x.amax()
         if self.runtime.world_size == 1:
             return local
-        return torch.stack(dist_nn.all_gather(local)).amax()
+        return funcol.wait_tensor(funcol.all_reduce(local, "max", dist.group.WORLD))
 
     def sum(self, x: Tensor) -> Tensor:
         """Sum of the elements of ``x`` over all ranks, a 0-dim tensor.
@@ -325,7 +324,7 @@ class CartesianDecomposition(Decomposition):
         local = x.sum()
         if self.runtime.world_size == 1:
             return local
-        return dist_nn.all_reduce(local)
+        return funcol.wait_tensor(funcol.all_reduce(local, "sum", dist.group.WORLD))
 
 
 def split(n: int, parts: int, index: int) -> tuple[int, int]:
