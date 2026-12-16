@@ -21,6 +21,62 @@ from fvtorch.systems.shallow_water import ShallowWater
 from fvtorch.time import SSPRK2
 
 
+def _instrument(obj: object, name: str, label: str, totals: dict[str, float], runtime: Runtime):
+    """Replace the method ``obj.name`` by one that adds its wall time to ``totals[label]``."""
+    method = getattr(obj, name)
+
+    def device_sync() -> None:
+        if runtime.device.type == "cuda":
+            torch.cuda.synchronize(runtime.device)
+
+    def timed(*args, **kwargs):
+        device_sync()
+        start = time.perf_counter()
+        result = method(*args, **kwargs)
+        device_sync()
+        totals[label] += time.perf_counter() - start
+        return result
+
+    # The components are frozen dataclasses; this script only, never the library, rebinds them.
+    object.__setattr__(obj, name, timed)
+
+
+def profile_regions(simulation: Simulation, runtime: Runtime, steps: int, sync) -> None:
+    """Time the communication and the compiled core of each step, per rank.
+
+    On a GPU the regions synchronize the device, so the step is slower than in the timed
+    run; read the fractions, not the absolute step time. The halo exchange is split into
+    posting the messages and waiting for them; the wait includes any skew between ranks.
+    """
+    rhs = simulation.rhs
+    totals = {"halo post": 0.0, "halo wait": 0.0, "dt reduction": 0.0, "tendency": 0.0}
+    _instrument(rhs.decomposition, "begin_halo_exchange", "halo post", totals, runtime)
+    _instrument(rhs.decomposition, "finish_halo_exchange", "halo wait", totals, runtime)
+    _instrument(rhs.decomposition, "max", "dt reduction", totals, runtime)
+    _instrument(rhs, "_tendency", "tendency", totals, runtime)
+
+    sync()
+    start = time.perf_counter()
+    for _ in range(steps):
+        simulation.step()
+    sync()
+    total = time.perf_counter() - start
+    totals["other"] = total - sum(totals.values())
+
+    # Per-step milliseconds of each region, averaged over ranks and for the slowest rank.
+    local = torch.tensor([total, *totals.values()], dtype=torch.float64, device=runtime.device)
+    local *= 1e3 / steps
+    mean, worst = local.clone(), local.clone()
+    if dist.is_initialized():
+        dist.all_reduce(mean)
+        dist.all_reduce(worst, op=dist.ReduceOp.MAX)
+        mean /= runtime.world_size
+    if runtime.rank == 0:
+        print(f"{'region':<14}{'mean ms':>10}{'max ms':>10}{'% of step':>11}")
+        for label, m, w in zip(["step", *totals], mean.tolist(), worst.tolist(), strict=True):
+            print(f"{label:<14}{m:>10.3f}{w:>10.3f}{100 * m / mean[0].item():>10.1f}%")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--n", type=int, default=256, help="cells per direction")
@@ -29,6 +85,7 @@ def main() -> None:
     parser.add_argument("--steps", type=int, default=50, help="timed steps")
     parser.add_argument("--device", default=None, help="cpu or cuda; default: GPU if present")
     parser.add_argument("--compile", action="store_true", help="torch.compile the RHS core")
+    parser.add_argument("--profile", action="store_true", help="break the step into regions")
     parser.add_argument("--float64", action="store_true", help="use double precision")
     args = parser.parse_args()
 
@@ -73,6 +130,9 @@ def main() -> None:
         simulation.step()
     sync()
     elapsed = time.perf_counter() - start
+
+    if args.profile:
+        profile_regions(simulation, runtime, args.steps, sync)
 
     # A fresh run to the end time, for the physics result and the step count.
     simulation = make()
