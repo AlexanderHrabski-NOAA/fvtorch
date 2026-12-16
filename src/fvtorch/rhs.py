@@ -1,8 +1,8 @@
 """Right-hand sides: the semi-discrete time derivative ``dU/dt`` and its stable time step."""
 
 import abc
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from typing import Self
 
 import torch
@@ -90,6 +90,9 @@ class FiniteVolume(RHS):
         Cell width per direction, each broadcastable against ``(*spatial)``.
     cfl : float
         Courant number of `max_dt`.
+    compiled : bool
+        Whether `__call__` runs `tendency` through ``torch.compile``. The first call
+        compiles; later calls with the same shapes reuse the result.
     """
 
     system: System
@@ -100,6 +103,8 @@ class FiniteVolume(RHS):
     static: StaticFields
     dx: tuple[Tensor, ...]
     cfl: float
+    compiled: bool = False
+    _tendency: Callable[..., Tensor] = field(init=False, repr=False)
 
     @classmethod
     def create(
@@ -111,6 +116,7 @@ class FiniteVolume(RHS):
         decomposition: Decomposition,
         runtime: Runtime,
         cfl: float = 0.4,
+        compiled: bool = False,
     ) -> Self:
         """Right-hand side on the block of ``decomposition``, with its static fields.
 
@@ -123,16 +129,22 @@ class FiniteVolume(RHS):
         cfl : float
             Courant number of `max_dt`. The default is below the limit 1/2 of MUSCL
             with forward Euler, which SSP Runge-Kutta methods inherit.
+        compiled : bool
+            Whether to compile `tendency`, as in the class parameters.
         """
         mesh = decomposition.mesh
         boundaries.check(mesh)
         static = system.static_fields(mesh, runtime)
         dx = tuple(mesh.length_scale(d, runtime) for d in range(mesh.ndim))
-        return cls(system, reconstruction, riemann, boundaries, decomposition, static, dx, cfl)
+        return cls(
+            system, reconstruction, riemann, boundaries, decomposition, static, dx, cfl, compiled
+        )
 
     def __post_init__(self) -> None:
         if self.cfl <= 0:
             raise ValueError("the Courant number must be positive")
+        core = torch.compile(self.tendency, fullgraph=True) if self.compiled else self.tendency
+        object.__setattr__(self, "_tendency", core)
 
     @property
     def mesh(self) -> Mesh:
@@ -153,7 +165,7 @@ class FiniteVolume(RHS):
         """
         W = self.system.to_primitive(U, self.static.cells)
         halos = self.decomposition.halos(W, self.reconstruction.ng)
-        return self.tendency(W, halos, self.static, self.dx)
+        return self._tendency(W, halos, self.static, self.dx)
 
     def tendency(
         self, W: Tensor, halos: Halos, static: StaticFields, dx: tuple[Tensor, ...]

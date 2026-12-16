@@ -67,6 +67,7 @@ class Simulation:
         initial: InitialCondition,
         cfl: float = 0.4,
         t0: float = 0.0,
+        compiled: bool = False,
     ) -> Self:
         """Finite-volume simulation of ``domain`` over the ranks of ``runtime``.
 
@@ -90,6 +91,8 @@ class Simulation:
             Courant number of the right-hand side's ``max_dt``.
         t0 : float
             Initial time.
+        compiled : bool
+            Whether the right-hand side compiles its communication-free core.
         """
         decomposition: Decomposition
         if runtime.world_size == 1:
@@ -97,7 +100,7 @@ class Simulation:
         else:
             decomposition = CartesianDecomposition.create(runtime, domain)
         rhs = FiniteVolume.create(
-            system, reconstruction, riemann, boundaries, decomposition, runtime, cfl
+            system, reconstruction, riemann, boundaries, decomposition, runtime, cfl, compiled
         )
         U = initial(system, decomposition.mesh, rhs.static.cells, runtime)
         t = torch.tensor(t0, dtype=runtime.dtype, device=runtime.device)

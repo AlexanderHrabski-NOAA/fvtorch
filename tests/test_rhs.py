@@ -128,6 +128,16 @@ def test_the_core_compiles_without_graph_breaks():
     assert_close(compiled(W, halos, fv.static, fv.dx), fv.tendency(W, halos, fv.static, fv.dx))
 
 
+def test_a_compiled_right_hand_side_matches_the_eager_one():
+    mesh = CartesianMesh.whole((5, 4), (0.5, 1.0), (0.0, 0.0), (True, False))
+    U = _random_wet_state(3, 4, 5)
+    boundaries = Boundaries.uniform(Reflective(), mesh)
+    args = (ShallowWater(2), SECOND_ORDER, Rusanov(), boundaries, SerialDecomposition(mesh))
+    eager = FiniteVolume.create(*args, RUNTIME)
+    compiled = FiniteVolume.create(*args, RUNTIME, compiled=True)
+    assert_close(compiled(U), eager(U))
+
+
 def _compare_with_serial(rank, port):
     runtime = join_process_group(rank, port, world_size=2)
     domain = CartesianMesh.whole((8,), (1.0,), (0.0,), (True,))
