@@ -1,10 +1,9 @@
-import os
-
 import pytest
 import torch
 import torch.multiprocessing as mp
 from torch.testing import assert_close
 
+from conftest import join_process_group
 from fvtorch.decomposition import (
     CartesianDecomposition,
     SerialDecomposition,
@@ -97,19 +96,8 @@ def test_cartesian_with_one_rank_gives_the_serial_halos():
     assert_close(cartesian, SerialDecomposition(domain).halos(W, ng=1))
 
 
-def _join(rank, port, world_size):
-    os.environ.update(
-        RANK=str(rank),
-        WORLD_SIZE=str(world_size),
-        LOCAL_RANK=str(rank),
-        MASTER_ADDR="127.0.0.1",
-        MASTER_PORT=str(port),
-    )
-    return Runtime.from_environment(device="cpu")
-
-
 def _exchange_periodic_1d(rank, port):
-    runtime = _join(rank, port, world_size=2)
+    runtime = join_process_group(rank, port, world_size=2)
     domain = CartesianMesh.whole((8,), (1.0,), (0.0,), (True,))
     W = {0: torch.tensor([[1.0, 2.0, 3.0, 4.0]]), 1: torch.tensor([[5.0, 6.0, 7.0, 8.0]])}
     halos = CartesianDecomposition.create(runtime, domain).halos(W[rank], ng=2)
@@ -126,7 +114,7 @@ def test_two_ranks_exchange_periodic_halos_in_1d(free_port):
 
 
 def _exchange_2d(rank, port):
-    runtime = _join(rank, port, world_size=4)
+    runtime = join_process_group(rank, port, world_size=4)
     domain = CartesianMesh.whole((4, 4), (1.0, 1.0), (0.0, 0.0), (False, False))
     decomposition = CartesianDecomposition.create(runtime, domain, dims=(2, 2))
     (x0, y0), (nx, ny) = decomposition.mesh.start, decomposition.mesh.shape
@@ -148,7 +136,7 @@ def test_four_ranks_exchange_halos_in_2d(free_port):
 
 
 def _backpropagate_low_halo(rank, port):
-    runtime = _join(rank, port, world_size=2)
+    runtime = join_process_group(rank, port, world_size=2)
     domain = CartesianMesh.whole((8,), (1.0,), (0.0,), (True,))
     W = torch.ones(1, 4, requires_grad=True)
     ((low, _),) = CartesianDecomposition.create(runtime, domain).halos(W, ng=2)
@@ -162,7 +150,7 @@ def test_gradient_flows_back_across_ranks(free_port):
 
 
 def _reduce(rank, port):
-    runtime = _join(rank, port, world_size=2)
+    runtime = join_process_group(rank, port, world_size=2)
     domain = CartesianMesh.whole((4,), (1.0,), (0.0,), (False,))
     decomposition = CartesianDecomposition.create(runtime, domain)
     x = {0: torch.tensor([1.0, 5.0]), 1: torch.tensor([3.0, 2.0])}[rank]
@@ -176,7 +164,7 @@ def test_max_and_sum_reduce_across_ranks(free_port):
 
 
 def _backpropagate_max(rank, port):
-    runtime = _join(rank, port, world_size=2)
+    runtime = join_process_group(rank, port, world_size=2)
     domain = CartesianMesh.whole((4,), (1.0,), (0.0,), (False,))
     decomposition = CartesianDecomposition.create(runtime, domain)
     x = {0: torch.tensor([1.0, 5.0]), 1: torch.tensor([3.0, 2.0])}[rank].requires_grad_()

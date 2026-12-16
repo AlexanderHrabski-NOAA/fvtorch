@@ -22,7 +22,8 @@ Ruff owns formatting, import order, and lint. These rules cover what it cannot.
   whole-array operations. Loops over dimensions, variables, or time steps are fine.
 - No host-device synchronization in the time loop: no `.item()`, `.cpu()`,
   `.numpy()`, `float(tensor)`, or Python `if` on tensor values. Keep scalars such
-  as `dt` as device tensors. Synchronize only at output and diagnostics boundaries.
+  as `dt` as device tensors. Synchronize only at output and diagnostics boundaries,
+  and once per step in `Simulation.advance` to test the time against the end time.
 - Branch with `torch.where`, not Python control flow, so code stays compilable
   with `torch.compile`.
 

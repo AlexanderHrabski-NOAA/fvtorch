@@ -1,10 +1,9 @@
-import os
-
 import pytest
 import torch
 import torch.multiprocessing as mp
 from torch.testing import assert_close
 
+from conftest import join_process_group
 from fvtorch.boundary import Boundaries, Reflective
 from fvtorch.decomposition import CartesianDecomposition, SerialDecomposition
 from fvtorch.mesh import CartesianMesh
@@ -129,19 +128,8 @@ def test_the_core_compiles_without_graph_breaks():
     assert_close(compiled(W, halos, fv.static, fv.dx), fv.tendency(W, halos, fv.static, fv.dx))
 
 
-def _join(rank, port, world_size):
-    os.environ.update(
-        RANK=str(rank),
-        WORLD_SIZE=str(world_size),
-        LOCAL_RANK=str(rank),
-        MASTER_ADDR="127.0.0.1",
-        MASTER_PORT=str(port),
-    )
-    return Runtime.from_environment(device="cpu")
-
-
 def _compare_with_serial(rank, port):
-    runtime = _join(rank, port, world_size=2)
+    runtime = join_process_group(rank, port, world_size=2)
     domain = CartesianMesh.whole((8,), (1.0,), (0.0,), (True,))
     system, boundaries = ShallowWater(1), Boundaries.uniform(Reflective(), domain)
     U = torch.tensor(
