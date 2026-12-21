@@ -166,6 +166,32 @@ public:
     return cell;
   }
 
+  /// @brief Interior cell that a ghost cell mirrors across the low (`side = 0`) or high
+  /// (`side = 1`) face along `D`: the cell `k` places inside the face for the ghost `k`
+  /// places outside it.
+  /// @param ghost Index into a ghost slab with `ng` cells along `D`, in increasing order.
+  /// @return Index into the unpadded block.
+  template <int D>
+    requires(0 <= D && D < N)
+  [[nodiscard]] KOKKOS_INLINE_FUNCTION constexpr Index<N> mirror_cells(Index<N> ghost, int side,
+                                                                       int ng) const {
+    // Low slab cell k lies ng - k places outside the face, high slab cell k lies k + 1.
+    ghost[D] = side == 0 ? ng - 1 - ghost[D] : shape_[D] - 1 - ghost[D];
+    return ghost;
+  }
+
+  /// @brief Interior cell next to the low (`side = 0`) or high (`side = 1`) face along `D`,
+  /// in line with a ghost cell.
+  /// @param ghost Index into a ghost slab along `D`.
+  /// @return Index into the unpadded block.
+  template <int D>
+    requires(0 <= D && D < N)
+  [[nodiscard]] KOKKOS_INLINE_FUNCTION constexpr Index<N> edge_cells(Index<N> ghost,
+                                                                     int side) const {
+    ghost[D] = side == 0 ? 0 : shape_[D] - 1;
+    return ghost;
+  }
+
   /// @brief Element `var` at physics-order index `i` of a View with extents (nvar, *spatial).
   template <class View>
   [[nodiscard]] KOKKOS_INLINE_FUNCTION static decltype(auto) at(const View &v, int var,
@@ -188,6 +214,14 @@ public:
   template <int D> [[nodiscard]] Index<N> face_extents() const {
     Index<N> e = grown(0);
     e[D] += 1;
+    return e;
+  }
+
+  /// @brief Cells of a ghost slab or halo: `ng` along `D` and the block's cells along every
+  /// other direction.
+  template <int D> [[nodiscard]] Index<N> ghost_extents(int ng) const {
+    Index<N> e = grown(0);
+    e[D] = ng;
     return e;
   }
 

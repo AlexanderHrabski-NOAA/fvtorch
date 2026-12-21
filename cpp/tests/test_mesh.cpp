@@ -208,6 +208,27 @@ TEST_CASE("upper faces step along their own direction only") {
   REQUIRE(CartesianMesh<2>::upper_faces<1>({2, 0}) == Index<2>{2, 1});
 }
 
+TEST_CASE("ghost extents have ng cells along d and the block elsewhere") {
+  const auto mesh =
+      CartesianMesh<3>::whole({3, 4, 5}, {1.0, 1.0, 1.0}, {0.0, 0.0, 0.0}, {false, false, false});
+  REQUIRE(mesh.ghost_extents<1>(2) == Index<3>{3, 2, 5});
+}
+
+// With 3 cells and 2 ghosts per side, the low slab holds cells -2, -1 and the high one 3, 4.
+TEST_CASE("mirror cells reflect each ghost across its face") {
+  const auto mesh = CartesianMesh<1>::whole({3}, {1.0}, {0.0}, {false});
+  REQUIRE(mesh.mirror_cells<0>({0}, 0, 2) == Index<1>{1});
+  REQUIRE(mesh.mirror_cells<0>({1}, 0, 2) == Index<1>{0});
+  REQUIRE(mesh.mirror_cells<0>({0}, 1, 2) == Index<1>{2});
+  REQUIRE(mesh.mirror_cells<0>({1}, 1, 2) == Index<1>{1});
+}
+
+TEST_CASE("edge cells are the block cells next to each face") {
+  const auto mesh = CartesianMesh<2>::whole({2, 3}, {1.0, 1.0}, {0.0, 0.0}, {false, false});
+  REQUIRE(mesh.edge_cells<1>({1, 1}, 0) == Index<2>{1, 0});
+  REQUIRE(mesh.edge_cells<1>({1, 1}, 1) == Index<2>{1, 2});
+}
+
 TEST_CASE("placement puts x last after the variables") {
   const CartesianMesh<2> mesh({4, 3}, {1.0, 1.0}, {0.0, 0.0}, {false, false}, {2, 1}, {2, 2});
   const auto [global_shape, offset] = mesh.placement(3);

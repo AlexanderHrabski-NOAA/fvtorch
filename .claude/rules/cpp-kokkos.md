@@ -120,7 +120,7 @@ namespace `fvkokkos`. Classes, methods, and arguments keep their Python names.
 | `systems` | concept `System`, `ShallowWater<N, Real, Bottom = FlatBottom>` |
 | `reconstruction` | concept `Reconstruction`, `PiecewiseConstant`, `MUSCL<Limiter = Minmod>` |
 | `riemann` | concept `RiemannSolver`, `Rusanov` |
-| `boundary` | concept `BoundaryCondition`, `Reflective`, `ZeroGradient`, `Dirichlet`, `Boundaries` |
+| `boundary` | concept `BoundaryCondition`, `Reflective`, `ZeroGradient`, `Dirichlet<Nvar, Real>`, `Boundaries<System>` |
 | `decomposition` | concept `Decomposition`, `DecompositionBase<N, Real>`, `SerialDecomposition`, `CartesianDecomposition` |
 | `rhs` | concept `RHS`, `FiniteVolume<System, Reconstruction, Riemann, Decomposition>` |
 | `time` | concept `TimeIntegrator`, `SSPRK2` |
@@ -152,10 +152,13 @@ composes them into a few fused kernels per direction.
     subviews, for `deep_copy` when padding, filling ghosts, and packing halos.
   - Pointwise, on the device: `face_stencil<D, Ng, Offset>`, `left_cells`,
     `right_cells`, `lower_faces`, and `upper_faces` map one `Index<N>` to another inside
-    fused kernels. An out-of-range offset fails to compile.
+    fused kernels. An out-of-range offset fails to compile. `mirror_cells<D>` and
+    `edge_cells<D>` map a ghost-slab index to the interior cell a boundary condition
+    copies.
 - `at(view, var, i)` reads a View at a physics-order index. `for_each(label, extents, f)`
   calls `f(Index<N>)` over an `MDRangePolicy<Rank<N>>`. `state_view` and `field_view`
-  allocate from physics-order extents (`cell_extents`, `face_extents<D>`, ...).
+  allocate from physics-order extents (`cell_extents`, `face_extents<D>`,
+  `ghost_extents<D>(ng)`, ...).
 - Geometry takes `Real` as a template parameter, in place of the runtime's dtype:
   `coords<Real>()` and `vertex_coords<Real>()` are kernels returning one View per
   direction, and `cell_volume<Real>()`, `face_area<Real>(d)`, and
@@ -189,9 +192,13 @@ The `System` concept requires:
 
 ### boundary
 
-- A condition fills a caller-allocated ghost slab in the RHS's scratch, never the state.
-- `Boundaries<N, System>` holds
-  `std::array<std::array<std::optional<std::variant<...>>, 2>, N>` and keeps `check`.
+- A condition fills a caller-allocated ghost slab in the RHS's scratch, never the state:
+  `ghost_cells<D>(W, system, mesh, side, ng, out)`, with `out` usually
+  `mesh.ghost<D>(padded, side, ng)`. The concept `BoundaryCondition<B, System>` is
+  checked against a system, like `RiemannSolver`.
+- `Boundaries<System>` holds
+  `std::array<std::array<std::optional<std::variant<...>>, 2>, ndim>` and keeps
+  `uniform` and `check`.
 - `Dirichlet` values are a `Kokkos::Array<Real, nvar>`, so their count is checked at
   compile time.
 
