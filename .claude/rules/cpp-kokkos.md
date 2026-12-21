@@ -226,7 +226,9 @@ The `System` concept requires:
 
 - The `RHS` concept has `operator()(U) -> StateView` and `max_dt(U) -> Real`.
 - `FiniteVolume` converts to primitives, exchanges halos, then calls
-  `tendency(W, halos, static, dx)`, the MPI-free core.
+  `tendency(W, halos, static, dx)`, the MPI-free core. Its constructor does what the
+  Python `FiniteVolume.create` does (check the boundaries, build the static fields and
+  `dx`), so class template argument deduction composes it from its components.
 - Per direction `D`, `tendency` runs three steps:
   - Pad `W` along `D` with halos or boundary ghosts.
   - A face kernel reconstructs, converts back to conservative, and writes the Riemann
