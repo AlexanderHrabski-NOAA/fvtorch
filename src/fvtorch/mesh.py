@@ -65,6 +65,26 @@ class Mesh(abc.ABC):
         # Axis 0 is the variables and x is the fastest, i.e. last, spatial axis.
         return self.ndim - d
 
+    def placement(self, nvar: int) -> tuple[tuple[int, ...], tuple[int, ...]]:
+        """Where this block's ``(nvar, *spatial)`` array sits in the global array.
+
+        Parameters
+        ----------
+        nvar : int
+            Length of the leading axis, which the block shares with the global array.
+
+        Returns
+        -------
+        tuple of tuple of int
+            ``(global_shape, offset)`` in tensor-axis order: the shape of the global
+            ``(nvar, *spatial)`` array and the global index of this block's first element.
+        """
+        shape, offset = [nvar] * (self.ndim + 1), [0] * (self.ndim + 1)
+        for d in range(self.ndim):
+            shape[self.axis(d)] = self.global_shape[d]
+            offset[self.axis(d)] = self.start[d]
+        return tuple(shape), tuple(offset)
+
     def slab(self, d: int, start: int, stop: int) -> tuple[slice, ...]:
         """Index selecting ``start:stop`` along direction ``d`` and everything else."""
         index = [slice(None)] * (self.ndim + 1)

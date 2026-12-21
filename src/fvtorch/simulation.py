@@ -1,10 +1,11 @@
 """Simulation: assembly of the components and the time loop.
 
-`Simulation` is the one stateful object of the solver. It owns the current state and
-time and replaces them with new tensors on every step; every other component is
-stateless static configuration.
+`Simulation` is the one stateful object of the solver. It owns the current state, time
+and output frame count, and replaces the state and time with new tensors on every step;
+every other component is stateless static configuration.
 """
 
+import math
 from typing import Self
 
 import torch
@@ -14,6 +15,7 @@ from fvtorch.boundary import Boundaries
 from fvtorch.decomposition import CartesianDecomposition, Decomposition, SerialDecomposition
 from fvtorch.initial import InitialCondition
 from fvtorch.mesh import Mesh
+from fvtorch.output import Output
 from fvtorch.reconstruction import Reconstruction
 from fvtorch.rhs import RHS, FiniteVolume
 from fvtorch.riemann import RiemannSolver
@@ -30,29 +32,48 @@ class Simulation:
     ranks every rank runs the same sequence of steps, since the time step is reduced over
     all ranks and ``t`` is therefore identical everywhere.
 
+    With an output, `advance` writes a frame at each of the output's times it reaches,
+    starting with the first at or after the initial time. Finding that frame
+    synchronizes with the host once, here.
+
     Parameters
     ----------
     rhs : RHS
         Time derivative of the state on this rank's block.
     integrator : TimeIntegrator
         One-step method that advances the state.
+    mesh : Mesh
+        This rank's block, which places its frames in the global arrays.
     U : Tensor, shape (nvar, *spatial)
         Initial conservative state on the block's interior cells.
     t : Tensor
         0-dim initial time, with the dtype and device of ``U``.
+    output : Output, optional
+        Where frames go. None writes nothing.
     """
 
-    __slots__ = ("_U", "_t", "integrator", "rhs")
+    __slots__ = ("_U", "_frame", "_t", "integrator", "mesh", "output", "rhs")
 
-    def __init__(self, rhs: RHS, integrator: TimeIntegrator, U: Tensor, t: Tensor) -> None:
+    def __init__(
+        self,
+        rhs: RHS,
+        integrator: TimeIntegrator,
+        mesh: Mesh,
+        U: Tensor,
+        t: Tensor,
+        output: Output | None = None,
+    ) -> None:
         if t.ndim != 0:
             raise ValueError(f"the time must be a 0-dim tensor, not of shape {tuple(t.shape)}")
         if (t.dtype, t.device) != (U.dtype, U.device):
             raise ValueError(f"time on {t.device} as {t.dtype}, state on {U.device} as {U.dtype}")
         self.rhs = rhs
         self.integrator = integrator
+        self.mesh = mesh
+        self.output = output
         self._U = U
         self._t = t
+        self._frame = 0 if output is None else _first_frame(output, t)
 
     @classmethod
     def create(
@@ -68,12 +89,16 @@ class Simulation:
         cfl: float = 0.4,
         t0: float = 0.0,
         compiled: bool = False,
+        output: Output | None = None,
     ) -> Self:
         """Finite-volume simulation of ``domain`` over the ranks of ``runtime``.
 
         A single rank covers the whole domain with `SerialDecomposition`; several ranks
         split it with `CartesianDecomposition`. The initial state is evaluated on this
         rank's block with the static fields the right-hand side uses.
+
+        With an output, this writes its grid: the cell-center coordinates ``"coords"``,
+        of shape ``(ndim, *spatial)`` with x first, and the static fields on the cells.
 
         Parameters
         ----------
@@ -93,6 +118,8 @@ class Simulation:
             Initial time.
         compiled : bool
             Whether the right-hand side compiles its communication-free core.
+        output : Output, optional
+            Where the grid and frames go. None writes nothing.
         """
         decomposition: Decomposition
         if runtime.world_size == 1:
@@ -102,9 +129,13 @@ class Simulation:
         rhs = FiniteVolume.create(
             system, reconstruction, riemann, boundaries, decomposition, runtime, cfl, compiled
         )
-        U = initial(system, decomposition.mesh, rhs.static.cells, runtime)
+        mesh = decomposition.mesh
+        U = initial(system, mesh, rhs.static.cells, runtime)
         t = torch.tensor(t0, dtype=runtime.dtype, device=runtime.device)
-        return cls(rhs, integrator, U, t)
+        if output is not None:
+            coords = torch.stack(mesh.coords(runtime))
+            output.write_grid(mesh, {"coords": coords, **rhs.static.cells})
+        return cls(rhs, integrator, mesh, U, t, output)
 
     @property
     def U(self) -> Tensor:
@@ -141,10 +172,12 @@ class Simulation:
     def advance(self, t_end: float) -> int:
         """Step until the time reaches ``t_end``, ending on it exactly.
 
-        Each step takes `time_step`, shortened to land on ``t_end``. Testing the time
-        against ``t_end`` synchronizes with the host once per step. Every rank holds the
-        same time, so all ranks stop after the same step. Nothing happens if the time
-        is already at or past ``t_end``.
+        Each step takes `time_step`, shortened to land on ``t_end`` and on every output
+        time up to it, where the frame is written; a frame due at ``t_end`` is written
+        too. Testing the time against its target synchronizes with the host once per
+        step. Every rank holds the same time, so all ranks stop after the same step and
+        write the same frames. Nothing happens if the time is already at or past
+        ``t_end``.
 
         Parameters
         ----------
@@ -156,9 +189,31 @@ class Simulation:
         int
             Number of steps taken.
         """
-        steps = 0
-        # The loop test is the only host synchronization of the time loop.
-        while self._t < t_end:
-            self.step(torch.minimum(self.time_step(), t_end - self._t))
-            steps += 1
-        return steps
+        output, steps = self.output, 0
+        while True:
+            # Frame times are host floats, so choosing the target needs no synchronization.
+            # Rounding to the time's dtype counts a frame at t_end (e.g. 3 * 0.1 = 0.3) as due.
+            due = output is not None and self._round(output.time(self._frame)) <= self._round(t_end)
+            target = output.time(self._frame) if due else t_end
+            # The loop test is the only host synchronization of the time loop.
+            while self._t < target:
+                self.step(torch.minimum(self.time_step(), target - self._t))
+                steps += 1
+            if not due:
+                return steps
+            output.write_frame(self._frame, self.mesh, {"U": self._U, "t": self._t})
+            self._frame += 1
+
+    def _round(self, time: float) -> float:
+        """``time`` rounded to the dtype of the time, on the host."""
+        # A CPU tensor, so reading it back does not synchronize with the device.
+        return torch.tensor(time, dtype=self._t.dtype).item()
+
+
+def _first_frame(output: Output, t: Tensor) -> int:
+    """Index of the first frame whose time, rounded to the dtype of ``t``, is at or after it."""
+    frame = max(0, math.floor((t.item() - output.start) / output.interval))
+    # Comparing against the tensor rounds the frame time to its dtype, as `advance` does.
+    while output.time(frame) < t:
+        frame += 1
+    return frame

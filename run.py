@@ -1,18 +1,21 @@
-"""Run a 2D shallow-water dam break and time the time loop.
+"""Run a 2D circular shallow-water dam break and time the time loop.
 
 Serial:       uv run python run.py
 Distributed:  uv run torchrun --nproc-per-node=4 run.py
+With output:  uv run python run.py --output out --output-interval 0.01
 """
 
 import argparse
 import time
+from pathlib import Path
 
 import torch
 import torch.distributed as dist
 
 from fvtorch.boundary import Boundaries, Reflective
-from fvtorch.initial import DamBreak
+from fvtorch.initial import RadialDamBreak
 from fvtorch.mesh import CartesianMesh
+from fvtorch.output import Checkpoints
 from fvtorch.reconstruction import MUSCL
 from fvtorch.riemann import Rusanov
 from fvtorch.runtime import Runtime
@@ -87,6 +90,10 @@ def main() -> None:
     parser.add_argument("--compile", action="store_true", help="torch.compile the RHS core")
     parser.add_argument("--profile", action="store_true", help="break the step into regions")
     parser.add_argument("--float64", action="store_true", help="use double precision")
+    parser.add_argument("--output", type=Path, default=None, help="snapshot directory; none: off")
+    parser.add_argument(
+        "--output-interval", type=float, default=None, help="time between snapshots; t_end/10"
+    )
     args = parser.parse_args()
 
     dtype = torch.float64 if args.float64 else torch.float32
@@ -102,7 +109,7 @@ def main() -> None:
     n = args.n
     mesh = CartesianMesh.whole((n, n), (1.0 / n, 1.0 / n), (0.0, 0.0), (False, False))
 
-    def make() -> Simulation:
+    def make(output: Checkpoints | None = None) -> Simulation:
         return Simulation.create(
             runtime,
             mesh,
@@ -111,8 +118,9 @@ def main() -> None:
             Rusanov(),
             Boundaries.uniform(Reflective(), mesh),
             SSPRK2(),
-            DamBreak(d=0, position=0.5, eta=(2.0, 1.0)),
+            RadialDamBreak(center=(0.5, 0.5), radius=0.2, eta_inside=2.0, eta_outside=1.0),
             compiled=args.compile,
+            output=output,
         )
 
     simulation = make()
@@ -134,8 +142,11 @@ def main() -> None:
     if args.profile:
         profile_regions(simulation, runtime, args.steps, sync)
 
-    # A fresh run to the end time, for the physics result and the step count.
-    simulation = make()
+    # A fresh run to the end time, for the physics result, the step count and the output.
+    output = None
+    if args.output is not None:
+        output = Checkpoints(args.output, args.output_interval or args.t_end / 10)
+    simulation = make(output)
     steps = simulation.advance(args.t_end)
     sync()
 

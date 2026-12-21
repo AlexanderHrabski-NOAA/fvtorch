@@ -22,17 +22,18 @@ framework.
 | `rhs` | Monolithic `rhs(U)` and `max_dt` | `FiniteVolume` |
 | `time` | Time integrators | `SSPRK2` |
 | `initial` | Initial conditions | dam break, lake at rest |
+| `output` | Snapshots of the state, and of the grid once, at fixed simulated-time intervals | `Checkpoints` |
 | `simulation` | Assembly and time loop | `Simulation` |
 
-Output, diagnostics, IMEX, and operator splitting are out of scope for now.
+Diagnostics, IMEX, and operator splitting are out of scope for now.
 
 ## State and ownership
 
 - State is one tensor `U[nvar, *spatial]` of conservative variables: variables
   first, physical dimensions last, x fastest, interior cells only. Ghost cells are
   derived data and exist only transiently inside the RHS.
-- Only `Simulation` owns the current `U`. Every other component is stateless
-  with respect to `U`.
+- Only `Simulation` owns the current `U`, and the count of output frames written.
+  Every other component is stateless with respect to `U`.
 - Only the integrator tracks time, as a device tensor. A non-autonomous source
   would change the RHS signature, not the state.
 - A function that returns a tensor gives up ownership of it. Objects shared across
@@ -76,9 +77,10 @@ Output, diagnostics, IMEX, and operator splitting are out of scope for now.
 
 - Every rank holds only its local block. Meshes use global coordinates. A mesh
   knows the global domain and which block of it it covers.
-- All inter-rank communication goes through `Decomposition`. Numerics code never
-  calls `torch.distributed` directly, and every communication it uses is
-  autograd-aware.
+- All inter-rank communication of the numerics goes through `Decomposition`.
+  Numerics code never calls `torch.distributed` directly, and every communication it
+  uses is autograd-aware. Output also communicates, through the collectives of
+  `torch.distributed.checkpoint` on the default process group, only between steps.
 - Halo exchange is split into begin and finish phases. Communication buffers are
   allocated per call.
 - The runtime reads the launcher environment (`torchrun`, SLURM, MPI, or serial)
@@ -86,3 +88,17 @@ Output, diagnostics, IMEX, and operator splitting are out of scope for now.
   and the whole-domain mesh, and derives each rank's mesh with `Mesh.block`.
 - Communication runs eagerly outside the compiled region. The compiled core is a
   pure function of tensors.
+
+## Output
+
+- Output is optional. With none, `Simulation` writes nothing and its loop is unchanged.
+- Frame `k` is written at simulated time `start + k * interval`. `Simulation` shortens
+  the step to land on each frame time exactly, as on the end time. A frame holds `U`
+  and `t`.
+- The grid is written once at setup: the cell-center coordinates, shape
+  `(ndim, *spatial)` with x first, and the static fields on the cells.
+- Each snapshot is a `torch.distributed.checkpoint` directory. Every rank writes its
+  block as a `CheckpointableTensor` shard placed by `Mesh.placement`, so a snapshot
+  reads back on any number of ranks, or in one process as global numpy arrays.
+- Writing is synchronous and is a synchronization boundary. Library code never
+  detaches; DCP copies tensors out of the graph.

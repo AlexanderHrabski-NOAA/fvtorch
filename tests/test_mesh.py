@@ -169,3 +169,8 @@ def test_gradient_flows_through_a_slab():
     padded = torch.zeros(1, 8, requires_grad=True)
     padded[mesh.interior(0, ng=2)].sum().backward()
     assert_close(padded.grad, torch.tensor([[0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0]]))
+
+
+def test_placement_puts_x_last_after_the_variables():
+    mesh = CartesianMesh((4, 3), (1.0, 1.0), (0.0, 0.0), (False, False), (2, 1), (2, 2))
+    assert mesh.placement(3) == ((3, 3, 4), (0, 1, 2))
