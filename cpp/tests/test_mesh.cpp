@@ -251,3 +251,16 @@ TEST_CASE("for each visits every index once in physics order") {
   CartesianMesh<2>::for_each("test", {3, 2}, kernel);
   REQUIRE(values(out) == std::vector<float>{0, 1, 2, 10, 11, 12});
 }
+
+TEST_CASE("variable drops the leading axis and keeps the spatial ones") {
+  const auto U = filled(StateView<2, float>("U", 2, 1, 2), {0, 1, 2, 3}); // (nvar, ny, nx)
+  const auto u = CartesianMesh<2>::variable(U, 1);
+  REQUIRE(extents(u) == std::vector<std::size_t>{1, 2});
+  REQUIRE(values(u) == std::vector<float>{2, 3});
+}
+
+TEST_CASE("for each direction visits the directions in physics order") {
+  std::vector<int> visited;
+  fvkokkos::for_each_direction<3>([&](auto d) { visited.push_back(decltype(d)::value); });
+  REQUIRE(visited == std::vector<int>{0, 1, 2});
+}

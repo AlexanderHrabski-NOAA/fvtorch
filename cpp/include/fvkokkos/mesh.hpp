@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 #include <Kokkos_Core.hpp>
@@ -114,6 +115,13 @@ public:
                                   " cells does not fit in " + std::to_string(n) + " cells");
     }
     return side == 0 ? slab<D>(v, 0, width) : slab<D>(v, n - width, n);
+  }
+
+  /// @brief Subview of variable `var`, extents (*spatial): the analogue of `U[var]`.
+  /// @param v View with extents (nvar, *spatial).
+  template <class View> [[nodiscard]] static auto variable(const View &v, int var) {
+    static_assert(View::rank() == N + 1, "expected extents (nvar, *spatial)");
+    return variable_of(v, var, std::make_integer_sequence<int, N>{});
   }
 
   // Pointwise helpers.
@@ -266,6 +274,11 @@ private:
     return Kokkos::subview(v, cut_or_all<K == Axis>(range)...);
   }
 
+  template <class View, int... K>
+  static auto variable_of(const View &v, int var, std::integer_sequence<int, K...>) {
+    return Kokkos::subview(v, var, (static_cast<void>(K), Kokkos::ALL)...);
+  }
+
   template <bool Cut> static constexpr auto cut_or_all(Kokkos::pair<int, int> range) {
     if constexpr (Cut) {
       return range;
@@ -329,6 +342,22 @@ private:
     return out;
   }
 };
+
+namespace detail {
+
+template <class F, int... D>
+KOKKOS_INLINE_FUNCTION constexpr void for_each_direction(const F &f,
+                                                         std::integer_sequence<int, D...>) {
+  (f(std::integral_constant<int, D>{}), ...);
+}
+
+} // namespace detail
+
+/// @brief Calls `f(std::integral_constant<int, D>{})` for each direction `D = 0, ..., N - 1`,
+/// in physics order, so `f` can pass `D` on as a template argument. Callable on the device.
+template <int N, class F> KOKKOS_INLINE_FUNCTION constexpr void for_each_direction(const F &f) {
+  detail::for_each_direction(f, std::make_integer_sequence<int, N>{});
+}
 
 /// @brief Uniform Cartesian block. Mirrors the Python `CartesianMesh`.
 /// @tparam N Number of spatial dimensions.

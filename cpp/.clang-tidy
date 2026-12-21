@@ -6,6 +6,8 @@
 # - easily swappable parameters: constructors mirror the Python signatures;
 # - trailing return types, uppercase suffixes, redundant typename, pragma once,
 #   unnamed parameters: conflict with the LLVM style, nvcc, or tag-dispatch parameters.
+# All-public structs may have member functions: a system's static `Fields` are named Views
+# with a pointwise `at`.
 # Kokkos headers are exempt from include-cleaner: only Kokkos_Core.hpp may be included.
 Checks: >
   -*,
@@ -33,5 +35,6 @@ Checks: >
 HeaderFilterRegex: '.*/include/fvkokkos/.*'
 SystemHeaders: false
 CheckOptions:
+  misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic: true
   misc-include-cleaner.IgnoreHeaders: 'Kokkos_.*\.hpp;impl/.*'
   readability-function-cognitive-complexity.IgnoreMacros: true
