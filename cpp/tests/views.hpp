@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -27,6 +28,16 @@ template <class View> std::vector<typename View::non_const_value_type> values(co
   const auto h = Kokkos::create_mirror_view_and_copy(
       Kokkos::HostSpace{}, contiguous(v, std::make_index_sequence<View::rank()>{}));
   return {h.data(), h.data() + h.size()};
+}
+
+/// Host copy of an optional View's values, such as a halo, empty if the View is.
+template <class View>
+std::optional<std::vector<typename View::non_const_value_type>>
+values(const std::optional<View> &v) {
+  if (!v) {
+    return std::nullopt;
+  }
+  return values(*v);
 }
 
 /// The values of a `Kokkos::Array`, such as one point's state.

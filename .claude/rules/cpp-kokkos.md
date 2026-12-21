@@ -204,15 +204,23 @@ The `System` concept requires:
 
 ### decomposition
 
+- `DecompositionBase<N, Real>` holds a `CartesianMesh<N>` (`MeshType`), the rank, the
+  communicator, and the neighbor table (`std::optional<int>` per face, empty on a
+  physical face).
 - `begin_halo_exchange` returns a move-only `PendingHalos`, the analogue of the Python
   class. It holds the per-call send and receive buffers, a `std::vector<MPI_Request>`,
-  and the self-wrap subviews.
+  and the self-wrap subviews. Its destructor waits on open requests.
+- `Halos<N, Real>` is `std::array<std::array<std::optional<HaloView>, 2>, N>`, where
+  `HaloView` is a const `LayoutStride` View, so a receive buffer and a self-wrap subview
+  share one type.
 - Receives are posted first. Tags are `2 * d + receiving_side`, as in Python.
 - `finish_halo_exchange` calls `MPI_Waitall`.
 - Blocks come from the same `split` and `process_grid` arithmetic as Python, not from
   `MPI_Cart_create`, so both trees assign identical blocks.
-- `max` and `sum` are a `parallel_reduce` followed by `MPI_Allreduce`.
-  `SerialDecomposition` never calls MPI.
+- `max` and `sum` are a `parallel_reduce` over the flat span of a contiguous View,
+  followed by `MPI_Allreduce`. `SerialDecomposition` never calls MPI.
+- `CartesianDecomposition` takes the `Runtime`, so its topology is tested under
+  `mpiexec`, with per-rank expectations indexed by rank.
 
 ### rhs
 
@@ -313,6 +321,7 @@ The `System` concept requires:
   with `mpi_test(<module> <rank counts>)`. ctest runs them under `${MPIEXEC_EXECUTABLE}`
   with `-n 2` and `-n 4`, as real processes. Each test case is tagged with the rank count
   it needs, `[ranks=2]`, or `[ranks=any]`; the main runs only the cases for the current
-  world size.
+  world size, in declaration order on every rank so collectives match. Each MPI ctest
+  entry times out after 60 s instead of hanging.
 - A cross-language check runs `run.py` and `cpp/apps/run` on the same small problem and
   compares the final states within float tolerance, using the Python reader.

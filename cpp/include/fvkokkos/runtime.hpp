@@ -5,6 +5,8 @@
 /// default execution space, and the dtype is the `Real` parameter of each View alias.
 #pragma once
 
+#include <type_traits>
+
 #include <Kokkos_Core.hpp>
 #include <mpi.h>
 
@@ -49,6 +51,17 @@ private:
   int local_rank_ = 0;
   MPI_Comm comm_ = MPI_COMM_NULL;
 };
+
+/// @brief The MPI datatype of `Real`, `float` or `double`.
+template <class Real> [[nodiscard]] MPI_Datatype mpi_datatype() {
+  static_assert(std::is_same_v<Real, float> || std::is_same_v<Real, double>,
+                "only float and double have an MPI datatype here");
+  if constexpr (std::is_same_v<Real, float>) {
+    return MPI_FLOAT;
+  } else {
+    return MPI_DOUBLE;
+  }
+}
 
 /// @brief Where kernels run.
 using ExecutionSpace = Kokkos::DefaultExecutionSpace;
