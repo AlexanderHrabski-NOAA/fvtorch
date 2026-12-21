@@ -299,8 +299,13 @@ The `System` concept requires:
   it, which also works on a GPU.
 - A check that something must not compile is a `STATIC_REQUIRE_FALSE` on a small
   concept.
-- Distributed tests are separate executables, with a Catch2 main that creates the
-  `Runtime`. ctest runs them under `${MPIEXEC_EXECUTABLE}` with `-n 2` and `-n 4`, as
-  real processes.
+- Every test executable shares the Catch2 main in `tests/main.cpp`, which creates the
+  `Runtime` (singleton MPI init in a serial run) and hands it out as
+  `testing::runtime()`.
+- Distributed tests are separate executables, `tests/test_<module>_mpi.cpp`, registered
+  with `mpi_test(<module> <rank counts>)`. ctest runs them under `${MPIEXEC_EXECUTABLE}`
+  with `-n 2` and `-n 4`, as real processes. Each test case is tagged with the rank count
+  it needs, `[ranks=2]`, or `[ranks=any]`; the main runs only the cases for the current
+  world size.
 - A cross-language check runs `run.py` and `cpp/apps/run` on the same small problem and
   compares the final states within float tolerance, using the Python reader.

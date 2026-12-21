@@ -6,13 +6,15 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(Kokkos REQUIRED)
+find_package(MPI REQUIRED COMPONENTS CXX)
 find_package(Catch2 3 REQUIRED)
 
-# Header-only library: the templates are instantiated by the driver and the tests.
-add_library(fvkokkos INTERFACE)
-target_include_directories(fvkokkos INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(fvkokkos INTERFACE Kokkos::kokkos)
-target_compile_options(fvkokkos INTERFACE -Wall -Wextra -Wpedantic -Wshadow)
+# Templates live in the headers and are instantiated by the driver and the tests; src/
+# holds only the non-template code.
+add_library(fvkokkos STATIC src/runtime.cpp)
+target_include_directories(fvkokkos PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(fvkokkos PUBLIC Kokkos::kokkos MPI::MPI_CXX)
+target_compile_options(fvkokkos PUBLIC -Wall -Wextra -Wpedantic -Wshadow)
 
 enable_testing()
 add_subdirectory(tests)

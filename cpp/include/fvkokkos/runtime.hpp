@@ -1,13 +1,54 @@
 /// @file
-/// @brief Process context: the execution and memory spaces, and the View types on them.
+/// @brief Process context: which process this is, where its Views live, and the View types.
 ///
 /// The runtime is the single source of device and dtype. Here the device is the Kokkos
 /// default execution space, and the dtype is the `Real` parameter of each View alias.
 #pragma once
 
 #include <Kokkos_Core.hpp>
+#include <mpi.h>
 
 namespace fvkokkos {
+
+/// @brief Execution context of this process: RAII owner of MPI and Kokkos. Mirrors the
+/// Python `Runtime`.
+///
+/// Created once at startup and passed explicitly. The MPI launcher, or singleton MPI init
+/// in a single process, takes the place of the Python launcher detection. Each process
+/// drives the device numbered by its rank among the processes on its node.
+class Runtime final {
+public:
+  /// @brief Initialize MPI (`MPI_THREAD_FUNNELED`), then Kokkos on this process's device.
+  /// @param argc, argv The program's arguments; MPI removes those it consumes.
+  /// @throws std::runtime_error if MPI cannot provide funneled threading.
+  Runtime(int &argc, char **&argv);
+
+  Runtime(const Runtime &) = delete;
+  Runtime(Runtime &&) = delete;
+  Runtime &operator=(const Runtime &) = delete;
+  Runtime &operator=(Runtime &&) = delete;
+
+  /// @brief Finalize Kokkos, free the communicator, then finalize MPI.
+  ~Runtime();
+
+  /// @brief Index of this process among all processes.
+  [[nodiscard]] int rank() const { return rank_; }
+
+  /// @brief Number of processes.
+  [[nodiscard]] int world_size() const { return world_size_; }
+
+  /// @brief Index of this process among the processes on its node, which picks its device.
+  [[nodiscard]] int local_rank() const { return local_rank_; }
+
+  /// @brief The solver's communicator, a duplicate of `MPI_COMM_WORLD`.
+  [[nodiscard]] MPI_Comm comm() const { return comm_; }
+
+private:
+  int rank_ = 0;
+  int world_size_ = 1;
+  int local_rank_ = 0;
+  MPI_Comm comm_ = MPI_COMM_NULL;
+};
 
 /// @brief Where kernels run.
 using ExecutionSpace = Kokkos::DefaultExecutionSpace;
