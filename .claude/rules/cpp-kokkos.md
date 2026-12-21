@@ -39,7 +39,9 @@ namespace `fvkokkos`. Classes, methods, and arguments keep their Python names.
   - `cpp/tests/test_<module>.cpp`: tests, sharing `cpp/tests/main.cpp`, with helpers in
     `views.hpp` (host copies), `runtime.hpp` (the session runtime), and `states.hpp`
     (shared shallow-water states and bottoms).
-  - `cpp/apps/run.cpp`: mirrors `run.py`, with the same options and report format.
+  - `cpp/apps/run.cpp`: mirrors `run.py`, with the same options and report format,
+    except `--device` and `--compile`, which have no C++ meaning (the device is the
+    build's backend and everything is compiled). Arguments are parsed by hand.
   - `cpp/tools/read.py`: the Python reader of the C++ snapshots.
 - Backend: Serial for now. OpenMP and CUDA builds follow, so every rule below keeps
   the code GPU-ready.
@@ -113,6 +115,9 @@ namespace `fvkokkos`. Classes, methods, and arguments keep their Python names.
 - Fence the execution space before MPI reads a packed buffer. Assume GPU-aware MPI:
   device pointers go straight to MPI.
 - Label every kernel and View.
+- The regions `run --profile` reports are `fvkokkos::ScopedRegion`s (Kokkos profiling
+  regions): `fvkokkos::halo_post`, `halo_wait`, `max`, and `tendency`. The driver times
+  them through the Kokkos Tools push/pop-region callbacks, so any Kokkos tool sees them too.
 
 ## Components
 

@@ -5,6 +5,7 @@
 /// default execution space, and the dtype is the `Real` parameter of each View alias.
 #pragma once
 
+#include <string>
 #include <type_traits>
 
 #include <Kokkos_Core.hpp>
@@ -62,6 +63,19 @@ template <class Real> [[nodiscard]] MPI_Datatype mpi_datatype() {
     return MPI_DOUBLE;
   }
 }
+
+/// @brief A named Kokkos profiling region for the lifetime of the object, which Kokkos tools
+/// and the driver's `--profile` time.
+class ScopedRegion final {
+public:
+  /// @param name Region name, `fvkokkos::<what>`.
+  explicit ScopedRegion(const std::string &name) { Kokkos::Profiling::pushRegion(name); }
+  ScopedRegion(const ScopedRegion &) = delete;
+  ScopedRegion(ScopedRegion &&) = delete;
+  ScopedRegion &operator=(const ScopedRegion &) = delete;
+  ScopedRegion &operator=(ScopedRegion &&) = delete;
+  ~ScopedRegion() { Kokkos::Profiling::popRegion(); }
+};
 
 /// @brief Where kernels run.
 using ExecutionSpace = Kokkos::DefaultExecutionSpace;

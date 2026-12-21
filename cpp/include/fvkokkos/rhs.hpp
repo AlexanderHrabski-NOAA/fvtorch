@@ -142,6 +142,7 @@ public:
     using Real = RealType;
     using State = typename S::State;
     constexpr int ng = R::ng;
+    const ScopedRegion region("fvkokkos::tendency");
     const M &mesh = this->mesh();
     const S system = system_;
     const R reconstruction = reconstruction_;

@@ -139,6 +139,7 @@ public:
   template <class View>
   [[nodiscard]] PendingHalos<N, Real> begin_halo_exchange(const View &W, int ng) const {
     static_assert(View::rank() == N + 1, "expected extents (nvar, *spatial)");
+    const ScopedRegion region("fvkokkos::halo_post");
     const int nvar = static_cast<int>(W.extent(0));
     PendingHalos<N, Real> pending;
     std::vector<Message> messages;
@@ -174,6 +175,7 @@ public:
   /// @return `halos[d][side]` has `ng` cells along `d` and the block's cells along every
   /// other direction, the extents of a boundary ghost slab, or is empty on a physical face.
   [[nodiscard]] Halos<N, Real> finish_halo_exchange(PendingHalos<N, Real> pending) const {
+    const ScopedRegion region("fvkokkos::halo_wait");
     pending.wait();
     return pending.halos_;
   }
@@ -309,7 +311,10 @@ public:
       : Base(whole(mesh), 0, MPI_COMM_NULL, neighbors(mesh)) {}
 
   /// @brief Largest element of a contiguous View.
-  template <class View> [[nodiscard]] Real max(const View &x) const { return Base::local_max(x); }
+  template <class View> [[nodiscard]] Real max(const View &x) const {
+    const ScopedRegion region("fvkokkos::max");
+    return Base::local_max(x);
+  }
 
   /// @brief Sum of the elements of a contiguous View.
   template <class View> [[nodiscard]] Real sum(const View &x) const { return Base::local_sum(x); }
@@ -389,6 +394,7 @@ public:
 
   /// @brief Largest element of a contiguous View over all ranks: one all-reduce with MAX.
   template <class View> [[nodiscard]] Real max(const View &x) const {
+    const ScopedRegion region("fvkokkos::max");
     return all_reduce(Base::local_max(x), MPI_MAX);
   }
 

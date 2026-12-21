@@ -16,5 +16,7 @@ target_include_directories(fvkokkos PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(fvkokkos PUBLIC Kokkos::kokkos MPI::MPI_CXX)
 target_compile_options(fvkokkos PUBLIC -Wall -Wextra -Wpedantic -Wshadow)
 
+add_subdirectory(apps)
+
 enable_testing()
 add_subdirectory(tests)
