@@ -126,7 +126,7 @@ namespace `fvkokkos`. Classes, methods, and arguments keep their Python names.
 | `decomposition` | concept `Decomposition`, `DecompositionBase<N, Real>`, `SerialDecomposition`, `CartesianDecomposition` |
 | `rhs` | concept `RHS`, `FiniteVolume<System, Reconstruction, Riemann, Decomposition>` |
 | `time` | concept `TimeIntegrator`, `SSPRK2` |
-| `initial` | concept `InitialCondition`, `LakeAtRest`, `DamBreak`, `RadialDamBreak` |
+| `initial` | concept `InitialCondition`, `LakeAtRest`, `DamBreak<D>`, `RadialDamBreak<N>` |
 | `output` | concept `Output`, `OutputBase`, MPI-IO snapshots |
 | `simulation` | `Simulation<Rhs, Integrator>` |
 
@@ -249,9 +249,13 @@ The `System` concept requires:
 
 ### initial
 
-- `primitive(mesh, static_cells) -> StateView`.
-- The free function `initial_state(ic, system, mesh, static)` converts to conservative
-  form. It checks the variable count with `static_assert`.
+- `primitive<Real>(mesh, static_cells) -> StateView`, and `static constexpr int
+  nvar(ndim)`. The concept `InitialCondition<IC, Mesh>` is checked against a mesh.
+- `DamBreak<D>` takes its direction and `RadialDamBreak<N>` its dimension as template
+  parameters, so a dam along a missing direction or a center of another dimension fails
+  to compile.
+- The free function `initial_state(ic, system, mesh, static_cells)` converts to
+  conservative form. It checks the variable count with `static_assert`.
 
 ### output
 
