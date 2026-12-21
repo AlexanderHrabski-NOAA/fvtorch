@@ -40,6 +40,7 @@ namespace `fvkokkos`. Classes, methods, and arguments keep their Python names.
     `views.hpp` (host copies), `runtime.hpp` (the session runtime), and `states.hpp`
     (shared shallow-water states and bottoms).
   - `cpp/apps/run.cpp`: mirrors `run.py`, with the same options and report format.
+  - `cpp/tools/read.py`: the Python reader of the C++ snapshots.
 - Backend: Serial for now. OpenMP and CUDA builds follow, so every rule below keeps
   the code GPU-ready.
 
@@ -127,7 +128,7 @@ namespace `fvkokkos`. Classes, methods, and arguments keep their Python names.
 | `rhs` | concept `RHS`, `FiniteVolume<System, Reconstruction, Riemann, Decomposition>` |
 | `time` | concept `TimeIntegrator`, `SSPRK2` |
 | `initial` | concept `InitialCondition`, `LakeAtRest`, `DamBreak<D>`, `RadialDamBreak<N>` |
-| `output` | concept `Output`, `OutputBase`, MPI-IO snapshots |
+| `output` | concept `Output`, `OutputBase`, `Checkpoints` (MPI-IO snapshots) |
 | `simulation` | `Simulation<Rhs, Integrator>` |
 
 Components are pointwise device functions on one cell's or face's state. `FiniteVolume`
@@ -259,12 +260,17 @@ The `System` concept requires:
 
 ### output
 
-- DCP has no C++ writer. Each snapshot is a directory written with MPI-IO:
-  `MPI_File_write_all` on the runtime's communicator, through a subarray type built
-  from `Mesh::placement`. Rank 0 writes a small metadata file.
-- MPI-IO is used only between steps.
-- A Python reader returns the same dict of global arrays as `fvtorch.output.read`, so
-  `plot.py` and the cross-check read both trees.
+- DCP has no C++ writer. `Checkpoints(runtime, directory, interval, start)` writes each
+  snapshot as a directory: one raw C-order `<name>.bin` per block field, written with
+  `MPI_File_write_all` on the runtime's communicator through a subarray type built from
+  `Mesh::placement`; one `.bin` per scalar from rank 0; and `metadata.json` from rank 0,
+  listing each field's file, numpy dtype, and global shape.
+- The Python mapping of names to tensors becomes a `Snapshot<N, Real>` of named
+  `BlockField`s (extents `(k, *spatial)`) and `ScalarField`s.
+- MPI-IO is used only between steps. RAII owners wrap `MPI_File` and `MPI_Datatype`.
+- `cpp/tools/read.py` (numpy only) has the `read` and `frames` of `fvtorch.output`, with
+  the same results. `plot.py` loads it for a directory whose `grid` holds
+  `metadata.json`, and the cross-check reads both trees.
 
 ### simulation
 

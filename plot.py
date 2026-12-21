@@ -1,14 +1,30 @@
 """Plot each conservative variable of the last frame in a `Checkpoints` directory.
 
+Reads the snapshots of either tree: the Python solver's, or the C++ mirror's, which carry a
+``metadata.json``.
+
 Usage: ``uv run plot.py output [--save figure.png]``.
 """
 
 import argparse
+import importlib.util
 from pathlib import Path
+from types import ModuleType
 
 import matplotlib.pyplot as plt
 
-from fvtorch.output import frames, read
+import fvtorch.output
+
+
+def reader(directory: Path) -> ModuleType:
+    """The module whose ``read`` and ``frames`` load the snapshots in ``directory``."""
+    if not (directory / "grid" / "metadata.json").exists():
+        return fvtorch.output
+    path = Path(__file__).parent / "cpp" / "tools" / "read.py"
+    spec = importlib.util.spec_from_file_location("fvkokkos_read", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def main() -> None:
@@ -17,9 +33,10 @@ def main() -> None:
     parser.add_argument("--save", type=Path, default=None, help="write the figure here; else show")
     args = parser.parse_args()
 
-    last = frames(args.directory)[-1]
-    coords = read(args.directory / "grid")["coords"]
-    frame = read(last)
+    snapshots = reader(args.directory)
+    last = snapshots.frames(args.directory)[-1]
+    coords = snapshots.read(args.directory / "grid")["coords"]
+    frame = snapshots.read(last)
     U, t = frame["U"], frame["t"]
     ndim = coords.shape[0]
     if ndim not in (1, 2):
