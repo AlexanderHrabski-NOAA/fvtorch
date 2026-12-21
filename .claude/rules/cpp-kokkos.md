@@ -36,7 +36,9 @@ namespace `fvkokkos`. Classes, methods, and arguments keep their Python names.
   - `cpp/include/fvkokkos/*.hpp`: the library, header-only templates. `runtime.hpp`
     also holds the space aliases and `Index`, `FieldView`, and `StateView`.
   - `cpp/src/*.cpp`: non-template code only (`split`, `process_grid`, `Runtime`).
-  - `cpp/tests/test_<module>.cpp`: tests, sharing `cpp/tests/main.cpp`.
+  - `cpp/tests/test_<module>.cpp`: tests, sharing `cpp/tests/main.cpp`, with helpers in
+    `views.hpp` (host copies), `runtime.hpp` (the session runtime), and `states.hpp`
+    (shared shallow-water states and bottoms).
   - `cpp/apps/run.cpp`: mirrors `run.py`, with the same options and report format.
 - Backend: Serial for now. OpenMP and CUDA builds follow, so every rule below keeps
   the code GPU-ready.
@@ -239,9 +241,11 @@ The `System` concept requires:
 
 ### time
 
-- The `TimeIntegrator` concept has `static constexpr Real ssp_coefficient` and
+- The `TimeIntegrator` concept has `static constexpr double ssp_coefficient` (a Python
+  float, rounded to `Real` where it scales a step) and
   `step(rhs, U, t, dt) -> std::pair<StateView, Real>`.
-- Each stage allocates a fresh View.
+- Each stage allocates a fresh View. Stage updates are elementwise, a flat
+  `RangePolicy` over the contiguous span, since they need no index.
 
 ### initial
 

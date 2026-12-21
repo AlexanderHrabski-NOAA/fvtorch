@@ -1,5 +1,4 @@
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <stdexcept>
 #include <vector>
@@ -19,6 +18,7 @@
 #include "fvkokkos/riemann.hpp"
 #include "fvkokkos/runtime.hpp"
 #include "fvkokkos/systems/shallow_water.hpp"
+#include "states.hpp"
 #include "views.hpp"
 
 using Catch::Matchers::Approx;
@@ -33,8 +33,11 @@ using fvkokkos::Rusanov;
 using fvkokkos::SerialDecomposition;
 using fvkokkos::ShallowWater;
 using fvkokkos::StateView;
+using fvkokkos::testing::Bump;
 using fvkokkos::testing::filled;
 using fvkokkos::testing::values;
+using fvkokkos::testing::variable_sums;
+using fvkokkos::testing::wet_state;
 
 namespace {
 
@@ -46,13 +49,6 @@ struct Downhill {
   }
 };
 
-// A Gaussian bump of height 0.5 centered at (3, 2).
-struct Bump {
-  KOKKOS_INLINE_FUNCTION double operator()(const Kokkos::Array<double, 2> &x) const {
-    return 0.5 * Kokkos::exp(-((x[0] - 3) * (x[0] - 3)) - ((x[1] - 2) * (x[1] - 2)));
-  }
-};
-
 // Finite volume with Rusanov fluxes and reflective walls on a serial block.
 template <class S, class R = MUSCL<>>
 auto finite_volume(const CartesianMesh<S::ndim> &mesh, const S &system,
@@ -60,27 +56,6 @@ auto finite_volume(const CartesianMesh<S::ndim> &mesh, const S &system,
   using Real = typename S::RealType;
   return FiniteVolume(system, reconstruction, Rusanov{}, Boundaries<S>::uniform(Reflective{}, mesh),
                       SerialDecomposition<S::ndim, Real>(mesh), cfl);
-}
-
-// Shallow water with depth in [0.5, 1.5) and momenta in [-0.5, 0.5), from a golden-ratio
-// sequence: irregular, but the same on every run.
-StateView<2, float> wet_state(std::size_t nx, std::size_t ny) {
-  std::vector<float> U(3 * nx * ny);
-  for (std::size_t k = 0; k < U.size(); ++k) {
-    const double fraction = std::fmod(static_cast<double>(k) * 0.6180339887, 1.0);
-    U[k] = static_cast<float>((k < nx * ny ? 1.0 : 0.0) + fraction - 0.5);
-  }
-  return filled(StateView<2, float>("U", 3, ny, nx), U);
-}
-
-// Sum over the cells of each variable of a host copy, extents (nvar, *spatial).
-std::vector<float> variable_sums(const std::vector<float> &U, std::size_t nvar) {
-  const std::size_t cells = U.size() / nvar;
-  std::vector<float> sums(nvar, 0.0f);
-  for (std::size_t k = 0; k < U.size(); ++k) {
-    sums[k / cells] += U[k];
-  }
-  return sums;
 }
 
 // Swaps x and y of a 2D shallow-water state on n by n cells: transposes each variable and
