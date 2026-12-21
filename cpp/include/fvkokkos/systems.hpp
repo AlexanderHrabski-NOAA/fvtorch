@@ -16,8 +16,8 @@ namespace fvkokkos {
 /// Mirrors the Python `StaticFields`.
 ///
 /// Each field is known on the block's own cells and faces only. `Fields` is the system's
-/// struct of named Views, each with extents (*spatial), and `at(i)` gathers their values at
-/// one point.
+/// struct of named Views, each with extents (*spatial); `at(i)` gathers their values at one
+/// point, and `for_each_named(f)` calls `f(name, view)` for each field.
 ///
 /// @tparam Fields The system's named static fields.
 /// @tparam N Number of spatial dimensions.

@@ -1,14 +1,10 @@
 #include <array>
-#include <cstring>
 #include <filesystem>
-#include <fstream>
-#include <ios>
-#include <iterator>
-#include <string>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "files.hpp"
 #include "fvkokkos/decomposition.hpp"
 #include "fvkokkos/mesh.hpp"
 #include "fvkokkos/output.hpp"
@@ -22,20 +18,9 @@ using fvkokkos::Checkpoints;
 using fvkokkos::Snapshot;
 using fvkokkos::StateView;
 using fvkokkos::testing::filled;
+using fvkokkos::testing::floats;
 using fvkokkos::testing::runtime;
 using fvkokkos::testing::scratch_directory;
-
-namespace {
-
-std::vector<float> floats(const std::filesystem::path &file) {
-  std::ifstream in(file, std::ios::binary);
-  const std::string bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-  std::vector<float> values(bytes.size() / sizeof(float));
-  std::memcpy(values.data(), bytes.data(), bytes.size());
-  return values;
-}
-
-} // namespace
 
 TEST_CASE("two uneven blocks write one global array", "[ranks=2]") {
   const auto directory = scratch_directory("uneven_1d");

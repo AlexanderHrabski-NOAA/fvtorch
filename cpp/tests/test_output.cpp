@@ -1,14 +1,10 @@
-#include <cstring>
 #include <filesystem>
-#include <fstream>
-#include <ios>
-#include <iterator>
 #include <stdexcept>
-#include <string>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "files.hpp"
 #include "fvkokkos/mesh.hpp"
 #include "fvkokkos/output.hpp"
 #include "fvkokkos/runtime.hpp"
@@ -20,24 +16,10 @@ using fvkokkos::Checkpoints;
 using fvkokkos::Snapshot;
 using fvkokkos::StateView;
 using fvkokkos::testing::filled;
+using fvkokkos::testing::floats;
 using fvkokkos::testing::runtime;
 using fvkokkos::testing::scratch_directory;
-
-namespace {
-
-std::string text(const std::filesystem::path &file) {
-  std::ifstream in(file, std::ios::binary);
-  return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-}
-
-std::vector<float> floats(const std::filesystem::path &file) {
-  const std::string bytes = text(file);
-  std::vector<float> values(bytes.size() / sizeof(float));
-  std::memcpy(values.data(), bytes.data(), bytes.size());
-  return values;
-}
-
-} // namespace
+using fvkokkos::testing::text;
 
 TEST_CASE("a serial frame writes the global array and the time") {
   const auto directory = scratch_directory("serial_frame");

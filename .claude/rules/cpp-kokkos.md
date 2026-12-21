@@ -176,7 +176,8 @@ The `System` concept requires:
 - `static constexpr int ndim` and `nvar`, and `State = Kokkos::Array<Real, nvar>`;
 - a `StaticFields` struct of named Views: rank `N` on cells, and one per direction on
   faces. It replaces the string map and the leading length-1 axis;
-- a `StaticPoint` holding the values at one point;
+- a `StaticPoint` holding the values at one point, gathered by `Fields::at(i)`, and
+  `Fields::for_each_named(f)`, which calls `f(name, view)` per field for output;
 - pointwise `to_primitive`, `to_conservative`, `flux<D>`, `max_wave_speed<D>`,
   `reflection_sign<D>(var)`, and `source<D>`;
 - host-side `static_fields(mesh)`.
@@ -274,9 +275,13 @@ The `System` concept requires:
 
 ### simulation
 
-- `Simulation<Rhs, Integrator>` owns `U`, `t`, and the frame count. It is movable, not
-  copyable.
-- `create(...)` is a templated factory.
+- `Simulation<Rhs, Integrator>` owns `U`, `t`, the frame count, and an
+  `std::optional<Checkpoints>`. It is movable, not copyable.
+- The factory is the free function template `create_simulation(decomposition, system,
+  reconstruction, riemann, boundaries, integrator, initial, cfl, t0, output)`, since the
+  `Simulation` type depends on its arguments. It takes the decomposition in place of the
+  runtime and domain, so the caller's serial or Cartesian choice is a type. It writes
+  every static field to the grid through `Fields::for_each_named`.
 - `advance` mirrors Python, including rounding frame times through `static_cast<Real>`.
 
 ## Deviations from design.md

@@ -87,6 +87,9 @@ public:
     [[nodiscard]] KOKKOS_INLINE_FUNCTION StaticPoint at(const Index<N> &i) const {
       return {MeshBase<N>::at(b, i)};
     }
+
+    /// @brief Calls `f(name, view)` for each field, with the names of the Python mapping.
+    template <class F> void for_each_named(const F &f) const { f("b", b); }
   };
 
   /// @brief Bottom elevation on the cells and faces of a block.
