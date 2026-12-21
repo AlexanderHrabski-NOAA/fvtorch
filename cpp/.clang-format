@@ -1,0 +1,7 @@
+# LLVM style at ruff's line length.
+BasedOnStyle: LLVM
+ColumnLimit: 100
+Standard: c++20
+# Kokkos function markers format as attributes. KOKKOS_LAMBDA is left out of Macros
+# because clang-format 22 hangs on lambda-like macro definitions.
+AttributeMacros: [KOKKOS_FUNCTION, KOKKOS_INLINE_FUNCTION, KOKKOS_FORCEINLINE_FUNCTION]

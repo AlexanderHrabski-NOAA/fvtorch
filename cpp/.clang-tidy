@@ -1,0 +1,37 @@
+---
+# Broad check families, minus checks that fight the project's deliberate style:
+# - unchecked indexing and pointer arithmetic: kernels cannot call .at() or throw, and
+#   MPI buffers are raw pointers;
+# - magic numbers, short names, operator parentheses: physics code (0.5, U, dx, a + b * c);
+# - easily swappable parameters: constructors mirror the Python signatures;
+# - trailing return types, uppercase suffixes, redundant typename, pragma once,
+#   unnamed parameters: conflict with the LLVM style, nvcc, or tag-dispatch parameters.
+# Kokkos headers are exempt from include-cleaner: only Kokkos_Core.hpp may be included.
+Checks: >
+  -*,
+  bugprone-*,
+  clang-analyzer-*,
+  cppcoreguidelines-*,
+  misc-*,
+  modernize-*,
+  performance-*,
+  portability-*,
+  readability-*,
+  -bugprone-easily-swappable-parameters,
+  -cppcoreguidelines-avoid-magic-numbers,
+  -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,
+  -cppcoreguidelines-pro-bounds-constant-array-index,
+  -cppcoreguidelines-pro-bounds-pointer-arithmetic,
+  -modernize-use-trailing-return-type,
+  -portability-avoid-pragma-once,
+  -readability-identifier-length,
+  -readability-magic-numbers,
+  -readability-math-missing-parentheses,
+  -readability-named-parameter,
+  -readability-redundant-typename,
+  -readability-uppercase-literal-suffix
+HeaderFilterRegex: '.*/include/fvkokkos/.*'
+SystemHeaders: false
+CheckOptions:
+  misc-include-cleaner.IgnoreHeaders: 'Kokkos_.*\.hpp;impl/.*'
+  readability-function-cognitive-complexity.IgnoreMacros: true

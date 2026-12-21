@@ -1,4 +1,11 @@
+---
+paths:
+  - "**/*.py"
+---
+
 # Code style
+
+Python code style. The C++ mirror's style is in `cpp-kokkos.md`.
 
 Ruff owns formatting, import order, and lint. These rules cover what it cannot.
 

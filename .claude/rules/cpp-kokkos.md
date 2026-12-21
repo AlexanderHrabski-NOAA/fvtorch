@@ -1,0 +1,304 @@
+---
+paths:
+  - "cpp/**"
+---
+
+# C++/Kokkos/MPI mirror
+
+`cpp/` mirrors `src/fvtorch` in C++20 with Kokkos and MPI, as a performance baseline
+for the distributed solver. `design.md` stays authoritative for both trees. This file
+maps each of its rules onto C++ and lists the deliberate deviations. A design change
+lands in both trees, or the gap is recorded here.
+
+The mirror is read side by side with the Python. There is one header per Python module
+with the same name (`mesh.hpp`, `rhs.hpp`, `systems/shallow_water.hpp`, ...), in
+namespace `fvkokkos`. Classes, methods, and arguments keep their Python names.
+
+## Toolchain and layout
+
+- Environment: `spack env activate fvtorch`. It provides Kokkos 5.3.1 (Serial
+  backend, `cxxstd=20`), OpenMPI 5.0.11, mdspan, and Catch2 3.16.
+- Compiler: `clang++` 22.1.8, the same version Kokkos was built with. C++20.
+- Build: CMake with `CMakePresets.json` (debug, release). Use
+  `find_package(Kokkos)`, `find_package(MPI COMPONENTS CXX)`, and
+  `find_package(Catch2 3)`. Pin `MPIEXEC_EXECUTABLE` to the env's OpenMPI `mpiexec`,
+  because Intel MPI's comes first on PATH outside the env.
+- Warnings: `-Wall -Wextra -Wpedantic -Wshadow`, with `-Werror` in the CI preset.
+- Formatting and lint: clang-format and clang-tidy 22 from the LLVM apt repository
+  (`/usr/bin`, not spack). `cpp/.clang-format` is based on LLVM with a 100-column
+  limit, matching ruff. The pre-commit hook runs clang-format on `cpp/`. clang-tidy
+  reads the build's `compile_commands.json`, so the presets set
+  `CMAKE_EXPORT_COMPILE_COMMANDS`. Call `run-clang-tidy-22`, because Intel oneAPI's
+  `run-clang-tidy` comes first on PATH. The code stays free of `cpp/.clang-tidy`
+  warnings. Fix a finding rather than adding `NOLINT`, and change the config, with a
+  reason, only when a check conflicts with these rules.
+- Layout:
+  - `cpp/include/fvkokkos/*.hpp`: the library, header-only templates. `runtime.hpp`
+    also holds the space aliases and `Index`, `FieldView`, and `StateView`.
+  - `cpp/src/*.cpp`: non-template code only (`split`, `process_grid`, `Runtime`).
+  - `cpp/tests/test_<module>.cpp`: tests, sharing `cpp/tests/main.cpp`.
+  - `cpp/apps/run.cpp`: mirrors `run.py`, with the same options and report format.
+- Backend: Serial for now. OpenMP and CUDA builds follow, so every rule below keeps
+  the code GPU-ready.
+
+## Mapping principles
+
+### Polymorphism
+
+- **Static polymorphism.** Each Python ABC becomes a C++20 concept of the same name,
+  in that module's header. Implementations are `final` classes. Follow each one with
+  `static_assert(Concept<Impl>)`, so a broken implementation fails where it is defined.
+  Components compose as template parameters, e.g.
+  `FiniteVolume<System, Reconstruction, Riemann, Decomposition>`.
+- **No virtual functions** in anything called inside a kernel or once per stage.
+- **Inheritance for shared implementation**, where the Python ABC has concrete methods.
+  The concept keeps the ABC's name and the base class is `<Name>Base`, since the two
+  cannot share a name. Bases are non-virtual with protected constructors and private
+  members, and the concept requires `std::derived_from` the base.
+  - `MeshBase<N>` → `CartesianMesh<N>`: index helpers in the base, geometry in the
+    derived class.
+  - `DecompositionBase<N, Real>` → `SerialDecomposition`, `CartesianDecomposition`. The
+    base holds the mesh, the neighbor table, and the halo exchange. Derived classes set
+    the neighbors and supply `max` and `sum`.
+  - `OutputBase` provides `time(frame)`.
+
+### Compile time and runtime
+
+- Compile time:
+  - `N` (ndim) and `Real` (default `float`);
+  - `nvar` and `ng`;
+  - the direction `D` inside the RHS, iterated by a `for_each_direction<N>` helper over
+    `std::integral_constant`;
+  - reflection signs (`constexpr`);
+  - limiter and bottom functor types;
+  - the number of Dirichlet values.
+- Runtime: mesh sizes, `dx`, `g`, `cfl`, and initial-condition parameters.
+- **Runtime choices become types once, at the top.** The driver dispatches ndim,
+  precision, and serial versus Cartesian decomposition to monomorphic instantiations.
+  Per-face boundary conditions are a `std::variant`, visited on the host to launch a
+  monomorphic kernel. Host-only choices taken at setup or per frame, such as an
+  optional output, may stay runtime (`std::optional`).
+
+### Objects and data
+
+- **Frozen dataclass → immutable class.** The constructor validates and throws
+  `std::invalid_argument`. Members are private, with `const` `[[nodiscard]]`
+  accessors. Use `static_assert` for checks on template parameters. Objects are small
+  and trivially copyable, so kernels capture them by value.
+- **Tensor → `Kokkos::View`.** Both are reference-counted shallow handles with the same
+  ownership semantics.
+  - `(nvar, *spatial)` → a rank `N+1` `LayoutRight` View with extents
+    `(nvar, ..., ny, nx)`, the same memory order as torch. Aliases are
+    `StateView<N, Real>` and `ConstStateView<N, Real>`.
+  - Inputs are const Views. A function returns only Views it freshly allocated.
+  - Scratch Views are allocated per call with
+    `view_alloc(WithoutInitializing, label)`.
+- **Directions and axes.** Only `MeshBase` maps a direction to an axis
+  (`axis(d) = N - d`). No other code writes an axis number, a `Kokkos::pair` slice, or
+  View extents in axis order. Kernels index points by `Index<N>` (`Kokkos::Array<int, N>`)
+  in physics order (x first). Kernel code uses the mesh's `for_each`, `at`, and
+  pointwise index helpers, never a raw `MDRangePolicy`.
+
+### GPU readiness
+
+- Use `DefaultExecutionSpace` and its memory space. Mark device-callable code
+  `KOKKOS_INLINE_FUNCTION`.
+- Use `KOKKOS_LAMBDA` and copy members to locals first. `KOKKOS_CLASS_LAMBDA` copies
+  all of `*this` into the kernel, so use it only on purpose.
+- The host reads device Views only through `create_mirror_view_and_copy`, at output
+  and in tests.
+- Fence the execution space before MPI reads a packed buffer. Assume GPU-aware MPI:
+  device pointers go straight to MPI.
+- Label every kernel and View.
+
+## Components
+
+| Module | C++ |
+|---|---|
+| `runtime` | `Runtime`: RAII owner of MPI and Kokkos |
+| `mesh` | concept `Mesh`, `MeshBase<N>`, `CartesianMesh<N>` |
+| `systems` | concept `System`, `ShallowWater<N, Real, Bottom = FlatBottom>` |
+| `reconstruction` | concept `Reconstruction`, `PiecewiseConstant`, `MUSCL<Limiter = Minmod>` |
+| `riemann` | concept `RiemannSolver`, `Rusanov` |
+| `boundary` | concept `BoundaryCondition`, `Reflective`, `ZeroGradient`, `Dirichlet`, `Boundaries` |
+| `decomposition` | concept `Decomposition`, `DecompositionBase<N, Real>`, `SerialDecomposition`, `CartesianDecomposition` |
+| `rhs` | concept `RHS`, `FiniteVolume<System, Reconstruction, Riemann, Decomposition>` |
+| `time` | concept `TimeIntegrator`, `SSPRK2` |
+| `initial` | concept `InitialCondition`, `LakeAtRest`, `DamBreak`, `RadialDamBreak` |
+| `output` | concept `Output`, `OutputBase`, MPI-IO snapshots |
+| `simulation` | `Simulation<Rhs, Integrator>` |
+
+Components are pointwise device functions on one cell's or face's state. `FiniteVolume`
+composes them into a few fused kernels per direction.
+
+### runtime
+
+- `Runtime` is neither copyable nor movable.
+- Its constructor calls `MPI_Init_thread(MPI_THREAD_FUNNELED)` and finds the local rank
+  with `MPI_Comm_split_type(MPI_COMM_TYPE_SHARED)`. It then calls `Kokkos::initialize`
+  with `device_id` set to the local rank, and dups `MPI_COMM_WORLD`.
+- It holds the rank, world size, local rank, and communicator. Its destructor finalizes
+  Kokkos, then MPI.
+- The MPI launcher replaces the environment-variable launcher detection. A single
+  process uses singleton MPI init.
+
+### mesh
+
+- `std::array` members, plus `block`, `physical`, and `placement`. `block` is in
+  `CartesianMesh`, which validates.
+- The direction is a template parameter `D` wherever it touches a View axis.
+- The Python slices split into two kinds of helper, with the Python names:
+  - Bulk, on the host: `slab<D>`, `interior<D>`, `ghost<D>`, and `edge<D>` return
+    subviews, for `deep_copy` when padding, filling ghosts, and packing halos.
+  - Pointwise, on the device: `face_stencil<D, Ng, Offset>`, `left_cells`,
+    `right_cells`, `lower_faces`, and `upper_faces` map one `Index<N>` to another inside
+    fused kernels. An out-of-range offset fails to compile.
+- `at(view, var, i)` reads a View at a physics-order index. `for_each(label, extents, f)`
+  calls `f(Index<N>)` over an `MDRangePolicy<Rank<N>>`. `state_view` and `field_view`
+  allocate from physics-order extents (`cell_extents`, `face_extents<D>`, ...).
+- Geometry takes `Real` as a template parameter, in place of the runtime's dtype:
+  `coords<Real>()` and `vertex_coords<Real>()` are kernels returning one View per
+  direction, and `cell_volume<Real>()`, `face_area<Real>(d)`, and
+  `length_scale<Real>(d)` are host scalars.
+- Arithmetic follows torch's order and rounding, so coordinates and vertex averages
+  match the Python bitwise in float.
+
+### systems
+
+The `System` concept requires:
+
+- `static constexpr int ndim` and `nvar`, and `State = Kokkos::Array<Real, nvar>`;
+- a `StaticFields` struct of named Views: rank `N` on cells, and one per direction on
+  faces. It replaces the string map and the leading length-1 axis;
+- a `StaticPoint` holding the values at one point;
+- pointwise `to_primitive`, `to_conservative`, `flux<D>`, `max_wave_speed<D>`,
+  `reflection_sign<D>(var)`, and `source<D>`;
+- host-side `static_fields(mesh)`.
+
+### reconstruction
+
+- `static constexpr int ng`, and a pointwise `interface_states` on a `2 * ng`-cell
+  stencil.
+- Limiters are branch-free functors.
+
+### riemann
+
+- `flux<D>(system, U_left, U_right) -> State`.
+
+### boundary
+
+- A condition fills a caller-allocated ghost slab in the RHS's scratch, never the state.
+- `Boundaries<N, System>` holds
+  `std::array<std::array<std::optional<std::variant<...>>, 2>, N>` and keeps `check`.
+- `Dirichlet` values are a `Kokkos::Array<Real, nvar>`, so their count is checked at
+  compile time.
+
+### decomposition
+
+- `begin_halo_exchange` returns a move-only `PendingHalos`, the analogue of the Python
+  class. It holds the per-call send and receive buffers, a `std::vector<MPI_Request>`,
+  and the self-wrap subviews.
+- Receives are posted first. Tags are `2 * d + receiving_side`, as in Python.
+- `finish_halo_exchange` calls `MPI_Waitall`.
+- Blocks come from the same `split` and `process_grid` arithmetic as Python, not from
+  `MPI_Cart_create`, so both trees assign identical blocks.
+- `max` and `sum` are a `parallel_reduce` followed by `MPI_Allreduce`.
+  `SerialDecomposition` never calls MPI.
+
+### rhs
+
+- The `RHS` concept has `operator()(U) -> StateView` and `max_dt(U) -> Real`.
+- `FiniteVolume` converts to primitives, exchanges halos, then calls
+  `tendency(W, halos, static, dx)`, the MPI-free core.
+- Per direction `D`, `tendency` runs three steps:
+  - Pad `W` along `D` with halos or boundary ghosts.
+  - A face kernel reconstructs, converts back to conservative, and writes the Riemann
+    flux and both face states.
+  - A cell kernel adds the source minus the flux difference.
+- Each face value is computed exactly once. This keeps the scheme exactly conservative
+  and well-balanced.
+
+### time
+
+- The `TimeIntegrator` concept has `static constexpr Real ssp_coefficient` and
+  `step(rhs, U, t, dt) -> std::pair<StateView, Real>`.
+- Each stage allocates a fresh View.
+
+### initial
+
+- `primitive(mesh, static_cells) -> StateView`.
+- The free function `initial_state(ic, system, mesh, static)` converts to conservative
+  form. It checks the variable count with `static_assert`.
+
+### output
+
+- DCP has no C++ writer. Each snapshot is a directory written with MPI-IO:
+  `MPI_File_write_all` on the runtime's communicator, through a subarray type built
+  from `Mesh::placement`. Rank 0 writes a small metadata file.
+- MPI-IO is used only between steps.
+- A Python reader returns the same dict of global arrays as `fvtorch.output.read`, so
+  `plot.py` and the cross-check read both trees.
+
+### simulation
+
+- `Simulation<Rhs, Integrator>` owns `U`, `t`, and the frame count. It is movable, not
+  copyable.
+- `create(...)` is a templated factory.
+- `advance` mirrors Python, including rounding frame times through `static_cast<Real>`.
+
+## Deviations from design.md
+
+- No automatic differentiation. Every autograd rule and `_HaloTransfer` drops out.
+- dtype and device are compile-time (`Real`, the execution space), not `Runtime` fields.
+- `t` and `dt` are host `Real`s. The `dt` reduction is the one host synchronization per
+  step, which the blocking `MPI_Allreduce` needs anyway. "No host sync in the time
+  loop" becomes: no host access to device Views, and no fences except at the `dt`
+  reduction and halo packing.
+- There is no eager/compiled split, because everything is compiled. `tendency` keeps
+  its role as the pure, communication-free core.
+- Boundary conditions and halo packing fill caller-allocated scratch instead of
+  returning new slabs.
+- Static fields are named structs without the length-1 variable axis.
+- Snapshots are MPI-IO files, not DCP.
+
+## Code style
+
+- Python names stay snake_case. Types and concepts are PascalCase. Physics symbols are
+  fine as names (`U`, `W`, `h`, `dx`).
+- No host loops over cells. Loops over directions, variables, and stencil points are
+  fine, and are unrolled when their bounds are compile-time.
+- Every MPI handle has an RAII owner. No raw `new` or `delete`.
+- A kernel longer than one line is a named local, `const auto kernel = KOKKOS_LAMBDA(...)
+  {...};`, passed to the launch. clang-format mangles a multi-line `KOKKOS_LAMBDA` written
+  inline as an argument, and its `Macros` option hangs on lambda-like macros.
+- Throw only during setup, never in a kernel. Use `KOKKOS_ASSERT` and bounds checks in
+  debug builds.
+- Each header uses `#pragma once` and includes what it uses.
+
+## Comments and docs
+
+`comments-and-docs.md` applies, with docstrings written as Doxygen `///` comments:
+
+- `@brief` names the algorithm. `@tparam`, `@param`, and `@return` give View extents,
+  e.g. "extents (nvar, *spatial)".
+- Each file starts with `/// @file` and a summary that mirrors the Python module
+  docstring.
+- A class may state once which Python class it mirrors.
+
+## Tests
+
+`testing.md` applies, translated to Catch2:
+
+- `TEST_CASE("cell centers are half a cell from the faces")`. One file per header.
+- `TEMPLATE_TEST_CASE` over N in {1, 2, 3} replaces `pytest.mark.parametrize`.
+- Compare host copies of Views as `std::vector`s, x fastest: `==` for exact values,
+  `Catch::Matchers::Approx` for computed ones, and `WithinRel` for scalars. Expected
+  values are literals. Copy a strided subview into a contiguous View before mirroring
+  it, which also works on a GPU.
+- A check that something must not compile is a `STATIC_REQUIRE_FALSE` on a small
+  concept.
+- Distributed tests are separate executables, with a Catch2 main that creates the
+  `Runtime`. ctest runs them under `${MPIEXEC_EXECUTABLE}` with `-n 2` and `-n 4`, as
+  real processes.
+- A cross-language check runs `run.py` and `cpp/apps/run` on the same small problem and
+  compares the final states within float tolerance, using the Python reader.
