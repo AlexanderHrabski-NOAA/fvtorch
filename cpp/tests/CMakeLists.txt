@@ -29,3 +29,17 @@ mpi_test(decomposition 2 4)
 mpi_test(rhs 2)
 mpi_test(output 2 4)
 mpi_test(simulation 2)
+
+# Cross-language check: run.py and apps/run, serial and on 2 ranks, reach the same state.
+# It needs uv and the Python environment at the repository root.
+find_program(UV_EXECUTABLE uv)
+if(UV_EXECUTABLE)
+  set(repository ${PROJECT_SOURCE_DIR}/..)
+  set(cross_check ${UV_EXECUTABLE} run --project ${repository} python
+                  ${CMAKE_CURRENT_SOURCE_DIR}/cross_check.py $<TARGET_FILE:run>)
+  add_test(NAME cross_check COMMAND ${cross_check} WORKING_DIRECTORY ${repository})
+  add_test(NAME cross_check_mpi_n2
+           COMMAND ${cross_check} ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2
+           WORKING_DIRECTORY ${repository})
+  set_tests_properties(cross_check cross_check_mpi_n2 PROPERTIES TIMEOUT 300)
+endif()

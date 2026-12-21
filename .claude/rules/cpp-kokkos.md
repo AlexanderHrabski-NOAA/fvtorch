@@ -349,5 +349,7 @@ The `System` concept requires:
   it needs, `[ranks=2]`, or `[ranks=any]`; the main runs only the cases for the current
   world size, in declaration order on every rank so collectives match. Each MPI ctest
   entry times out after 60 s instead of hanging.
-- A cross-language check runs `run.py` and `cpp/apps/run` on the same small problem and
-  compares the final states within float tolerance, using the Python reader.
+- A cross-language check, `cpp/tests/cross_check.py`, runs `run.py` and `cpp/apps/run`
+  on the same small problem and compares the grid exactly and every frame within float
+  tolerance, each tree read by its own reader. ctest runs it through `uv run`, with the
+  C++ driver serial and on 2 ranks, when `uv` is on the PATH.
