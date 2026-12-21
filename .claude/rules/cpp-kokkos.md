@@ -177,9 +177,11 @@ The `System` concept requires:
 
 ### reconstruction
 
-- `static constexpr int ng`, and a pointwise `interface_states` on a `2 * ng`-cell
-  stencil.
-- Limiters are branch-free functors.
+- `static constexpr int ng`, and a pointwise `interface_states<D, Nvar>(W, mesh, face)`
+  returning `FaceStates<Real, Nvar>` (`left`, `right`). It reads the `2 * ng` cells
+  around one face of a View padded along `D`, through the mesh's `face_stencil`. `nvar`
+  is a template parameter because a reconstruction knows nothing about the system.
+- Limiters are branch-free functors, such as `Minmod`.
 
 ### riemann
 

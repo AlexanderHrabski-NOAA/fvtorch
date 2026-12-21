@@ -1,9 +1,7 @@
-#include <algorithm>
 #include <array>
 #include <concepts>
 #include <cstddef>
 #include <stdexcept>
-#include <utility>
 #include <vector>
 
 #include <Kokkos_Core.hpp>
@@ -15,29 +13,17 @@
 
 #include "fvkokkos/mesh.hpp"
 #include "fvkokkos/runtime.hpp"
+#include "views.hpp"
 
 using Catch::Matchers::Approx;
 using Catch::Matchers::WithinRel;
 using fvkokkos::CartesianMesh;
 using fvkokkos::Index;
 using fvkokkos::StateView;
+using fvkokkos::testing::filled;
+using fvkokkos::testing::values;
 
 namespace {
-
-template <class View, std::size_t... K> auto contiguous(const View &v, std::index_sequence<K...>) {
-  using Contiguous =
-      Kokkos::View<typename View::non_const_data_type, Kokkos::LayoutRight, fvkokkos::MemorySpace>;
-  Contiguous c("contiguous", v.extent(K)...);
-  Kokkos::deep_copy(c, v);
-  return c;
-}
-
-// Host copy of a View's values, x fastest, whether or not the View is a strided subview.
-template <class View> std::vector<typename View::non_const_value_type> values(const View &v) {
-  const auto h = Kokkos::create_mirror_view_and_copy(
-      Kokkos::HostSpace{}, contiguous(v, std::make_index_sequence<View::rank()>{}));
-  return {h.data(), h.data() + h.size()};
-}
 
 template <class View> std::vector<std::size_t> extents(const View &v) {
   std::vector<std::size_t> e(View::rank());
@@ -45,14 +31,6 @@ template <class View> std::vector<std::size_t> extents(const View &v) {
     e[k] = v.extent(k);
   }
   return e;
-}
-
-// `v` filled with `literal`, x fastest.
-template <class View> View filled(View v, const std::vector<float> &literal) {
-  auto h = Kokkos::create_mirror_view(v);
-  std::copy(literal.begin(), literal.end(), h.data());
-  Kokkos::deep_copy(v, h);
-  return v;
 }
 
 template <int Offset>

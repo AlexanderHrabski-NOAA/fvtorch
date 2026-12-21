@@ -1,6 +1,4 @@
-#include <cstddef>
 #include <stdexcept>
-#include <utility>
 #include <vector>
 
 #include <Kokkos_Core.hpp>
@@ -11,34 +9,16 @@
 #include <catch2/matchers/catch_matchers_vector.hpp>
 
 #include "fvkokkos/mesh.hpp"
-#include "fvkokkos/runtime.hpp"
 #include "fvkokkos/systems/shallow_water.hpp"
+#include "views.hpp"
 
 using Catch::Matchers::Approx;
 using Catch::Matchers::WithinRel;
 using fvkokkos::CartesianMesh;
 using fvkokkos::ShallowWater;
+using fvkokkos::testing::values;
 
 namespace {
-
-template <class View, std::size_t... K> auto contiguous(const View &v, std::index_sequence<K...>) {
-  using Contiguous =
-      Kokkos::View<typename View::non_const_data_type, Kokkos::LayoutRight, fvkokkos::MemorySpace>;
-  Contiguous c("contiguous", v.extent(K)...);
-  Kokkos::deep_copy(c, v);
-  return c;
-}
-
-// Host copy of a View's values, x fastest, whether or not the View is a strided subview.
-template <class View> std::vector<typename View::non_const_value_type> values(const View &v) {
-  const auto h = Kokkos::create_mirror_view_and_copy(
-      Kokkos::HostSpace{}, contiguous(v, std::make_index_sequence<View::rank()>{}));
-  return {h.data(), h.data() + h.size()};
-}
-
-template <class T, std::size_t N> std::vector<T> values(const Kokkos::Array<T, N> &a) {
-  return {a.data(), a.data() + N};
-}
 
 struct BottomIsX {
   KOKKOS_INLINE_FUNCTION float operator()(const Kokkos::Array<float, 1> &x) const { return x[0]; }
