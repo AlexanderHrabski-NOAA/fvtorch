@@ -14,6 +14,7 @@
 using Catch::Matchers::Approx;
 using fvkokkos::CartesianMesh;
 using fvkokkos::ConstStateView;
+using fvkokkos::Index;
 using fvkokkos::Minmod;
 using fvkokkos::MUSCL;
 using fvkokkos::PiecewiseConstant;
@@ -33,11 +34,11 @@ face_states(const R &reconstruction, const M &mesh, const ConstStateView<M::ndim
   const auto right = M::template state_view<float>("right", Nvar, extents);
   const int nx = extents[0];
   const auto s = M::template stride<D>(W);
-  const auto kernel = KOKKOS_LAMBDA(const typename M::RowTeam &team, int r) {
-    const auto w = M::template rows<Nvar>(W, r);
-    const auto l = M::template rows<Nvar>(left, r);
-    const auto h = M::template rows<Nvar>(right, r);
-    M::row_loop(team, nx, [=](int i) {
+  const auto kernel = KOKKOS_LAMBDA(const typename M::RowTeam &team, const Index<M::ndim> &row) {
+    const auto w = M::template rows<Nvar>(W, row);
+    const auto l = M::template rows<Nvar>(left, row);
+    const auto h = M::template rows<Nvar>(right, row);
+    Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nx), [=](int i) {
       for (int var = 0; var < Nvar; ++var) {
         Stencil<float, R::ng> stencil{};
         for (int k = 0; k < 2 * R::ng; ++k) {

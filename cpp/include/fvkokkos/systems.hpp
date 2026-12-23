@@ -17,8 +17,8 @@ namespace fvkokkos {
 ///
 /// Each field is known on the block's own cells and faces only. `Fields` is the system's
 /// struct of named Views, each with extents (*spatial); `at(i)` gathers their values at one
-/// point, `row(r)[i]` does so along a row, and `for_each_named(f)` calls `f(name, view)` for each
-/// field.
+/// point, `row(start)[i]` does so along a row, and `for_each_named(f)` calls `f(name, view)` for
+/// each field.
 ///
 /// @tparam Fields The system's named static fields.
 /// @tparam N Number of spatial dimensions.
@@ -60,7 +60,7 @@ concept System =
       { S::template reflection_sign<0>(var) } -> std::same_as<typename S::RealType>;
       { s.template source<0>(U, U, p, p, dx) } -> std::same_as<typename S::State>;
       { fields.at(i) } -> std::same_as<typename S::StaticPoint>;
-      { fields.row(var)[var] } -> std::same_as<typename S::StaticPoint>;
+      { fields.row(i)[var] } -> std::same_as<typename S::StaticPoint>;
       { s.static_fields(mesh) } -> std::same_as<typename S::StaticFields>;
     };
 

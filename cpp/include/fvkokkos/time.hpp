@@ -64,14 +64,17 @@ public:
     using Real = typename F::RealType;
     const auto L = rhs(U);
     const auto U1 = fresh_like(U, "fvkokkos::SSPRK2::U1");
-    const auto stage = KOKKOS_LAMBDA(std::size_t k) {
-      U1.data()[k] = U.data()[k] + dt * L.data()[k];
-    };
+    const Real *u = U.data();
+    const Real *l = L.data();
+    Real *u1 = U1.data();
+    const auto stage = KOKKOS_LAMBDA(std::size_t k) { u1[k] = u[k] + dt * l[k]; };
     elementwise("fvkokkos::SSPRK2::stage_1", U, stage);
     const auto L1 = rhs(U1);
     const auto U_new = fresh_like(U, "fvkokkos::SSPRK2::U_new");
+    const Real *l1 = L1.data();
+    Real *u_new = U_new.data();
     const auto kernel = KOKKOS_LAMBDA(std::size_t k) {
-      U_new.data()[k] = Real(0.5) * U.data()[k] + Real(0.5) * (U1.data()[k] + dt * L1.data()[k]);
+      u_new[k] = Real(0.5) * u[k] + Real(0.5) * (u1[k] + dt * l1[k]);
     };
     elementwise("fvkokkos::SSPRK2::stage_2", U, kernel);
     return {U_new, t + dt};

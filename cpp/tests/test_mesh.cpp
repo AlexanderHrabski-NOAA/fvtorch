@@ -175,23 +175,16 @@ TEST_CASE("an edge wider than the block is rejected") {
   REQUIRE_THROWS_AS(mesh.edge<0>(block, 0, 5), std::invalid_argument);
 }
 
-TEST_CASE("each row starts at x = 0, with y fastest among the rows") {
-  // Extents (nvar, nz, ny, nx).
-  const StateView<3, float> v("v", 2, 2, 3, 2);
-  const auto start = CartesianMesh<3>::rows<2>(v, 4); // z = 1, y = 1
-  REQUIRE(start[0] == &v(0, 1, 1, 0));
-  REQUIRE(start[1] == &v(1, 1, 1, 0));
+TEST_CASE("rows point at one index of each variable") {
+  const StateView<3, float> v("v", 2, 4, 3, 2); // (nvar, nz, ny, nx)
+  const auto start = CartesianMesh<3>::rows<2>(v, {0, 1, 3});
+  REQUIRE(start[0] == &v(0, 3, 1, 0));
+  REQUIRE(start[1] == &v(1, 3, 1, 0));
 }
 
-TEST_CASE("the only row of a 1D array starts at its first cell") {
-  const StateView<1, float> v("v", 2, 4);
-  const auto start = CartesianMesh<1>::rows<2>(v, 0);
-  REQUIRE(start[1] == &v(1, 0));
-}
-
-TEST_CASE("the row of a field starts at x = 0") {
+TEST_CASE("the row of a field points at one index") {
   const FieldView<2, float> v("v", 3, 4);
-  REQUIRE(CartesianMesh<2>::row(v, 2) == &v(2, 0));
+  REQUIRE(CartesianMesh<2>::row(v, {0, 2}) == &v(2, 0));
 }
 
 TEST_CASE("strides step to the next cell along each direction") {
@@ -201,23 +194,16 @@ TEST_CASE("strides step to the next cell along each direction") {
   REQUIRE(CartesianMesh<3>::stride<2>(v) == 12);
 }
 
-TEST_CASE("row loops visit every cell of a block once") {
+TEST_CASE("row loops visit every point once, at its physics-order index") {
   const StateView<3, float> v("v", 1, 2, 2, 3);
-  const auto kernel = KOKKOS_LAMBDA(const CartesianMesh<3>::RowTeam &team, int r) {
-    const auto p = CartesianMesh<3>::rows<1>(v, r);
-    CartesianMesh<3>::row_loop(team, 3, [=](int i) { p[0][i] += static_cast<float>(10 * r + i); });
+  const auto kernel = KOKKOS_LAMBDA(const CartesianMesh<3>::RowTeam &team, const Index<3> &row) {
+    const auto p = CartesianMesh<3>::rows<1>(v, row);
+    Kokkos::parallel_for(Kokkos::TeamVectorRange(team, 3), [=](int i) {
+      p[0][i] += static_cast<float>(100 * row[2] + 10 * row[1] + i);
+    });
   };
   CartesianMesh<3>::for_each_row("visit", {3, 2, 2}, kernel);
-  REQUIRE(values(v) == std::vector<float>{0, 1, 2, 10, 11, 12, 20, 21, 22, 30, 31, 32});
-}
-
-TEST_CASE("lower and upper faces bracket each cell") {
-  REQUIRE(CartesianMesh<1>::lower_faces<0>({3}) == Index<1>{3});
-  REQUIRE(CartesianMesh<1>::upper_faces<0>({3}) == Index<1>{4});
-}
-
-TEST_CASE("upper faces step along their own direction only") {
-  REQUIRE(CartesianMesh<2>::upper_faces<1>({2, 0}) == Index<2>{2, 1});
+  REQUIRE(values(v) == std::vector<float>{0, 1, 2, 10, 11, 12, 100, 101, 102, 110, 111, 112});
 }
 
 TEST_CASE("ghost extents have ng cells along d and the block elsewhere") {

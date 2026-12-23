@@ -147,8 +147,8 @@ public:
     const S system = system_;
     const R reconstruction = reconstruction_;
     const Riemann riemann = riemann_;
-    auto dUdt =
-        M::template state_view<Real>("fvkokkos::FiniteVolume::dUdt", nvar, mesh.cell_extents());
+    const auto cell_extents = mesh.cell_extents();
+    auto dUdt = M::template state_view<Real>("fvkokkos::FiniteVolume::dUdt", nvar, cell_extents);
     for_each_direction<ndim>([&](auto D) {
       // Pad along D only: the scheme is unsplit and never reads corner ghosts.
       const auto padded = M::template state_view<Real>("fvkokkos::FiniteVolume::padded", nvar,
@@ -172,14 +172,15 @@ public:
       const auto faces = fields.faces[D];
       const int nx = face_extents[0];
       const auto s = M::template stride<D>(padded);
-      const auto face_kernel = KOKKOS_LAMBDA(const typename M::RowTeam &team, int r) {
+      const auto face_kernel =
+          KOKKOS_LAMBDA(const typename M::RowTeam &team, const Index<ndim> &row) {
         // Padded by ng along D, so w[var][i] is the lowest cell of face i's stencil.
-        const auto w = M::template rows<nvar>(padded, r);
-        const auto f = M::template rows<nvar>(F, r);
-        const auto u_left = M::template rows<nvar>(U_left, r);
-        const auto u_right = M::template rows<nvar>(U_right, r);
-        const auto fixed = faces.row(r);
-        M::row_loop(team, nx, [=](int i) {
+        const auto w = M::template rows<nvar>(padded, row);
+        const auto f = M::template rows<nvar>(F, row);
+        const auto u_left = M::template rows<nvar>(U_left, row);
+        const auto u_right = M::template rows<nvar>(U_right, row);
+        const auto fixed = faces.row(row);
+        Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nx), [=](int i) {
           State W_left;
           State W_right;
           for (int var = 0; var < nvar; ++var) {
@@ -204,19 +205,33 @@ public:
       M::for_each_row("fvkokkos::FiniteVolume::faces", face_extents, face_kernel);
 
       const Real width = dx[D];
-      const auto cell_kernel = KOKKOS_LAMBDA(const Index<ndim> &cell) {
-        const Index<ndim> lower = M::template lower_faces<D>(cell);
-        const Index<ndim> upper = M::template upper_faces<D>(cell);
-        // Inside a cell: the right state of its lower face, the left of its upper face.
-        const State source = system.template source<D>(load(U_right, lower), load(U_left, upper),
-                                                       faces.at(lower), faces.at(upper), width);
-        for (int var = 0; var < nvar; ++var) {
-          const Real previous = D == 0 ? Real(0) : M::at(dUdt, var, cell);
-          const Real difference = M::at(F, var, upper) - M::at(F, var, lower);
-          M::at(dUdt, var, cell) = previous + source[var] - difference / width;
-        }
+      const auto up = M::template stride<D>(F);
+      const auto cell_kernel =
+          KOKKOS_LAMBDA(const typename M::RowTeam &team, const Index<ndim> &row) {
+        // Face i is the lower face of cell i along D, and face i + up its upper face.
+        const auto f = M::template rows<nvar>(F, row);
+        const auto u_left = M::template rows<nvar>(U_left, row);
+        const auto u_right = M::template rows<nvar>(U_right, row);
+        const auto fixed = faces.row(row);
+        const auto out = M::template rows<nvar>(dUdt, row);
+        Kokkos::parallel_for(Kokkos::TeamVectorRange(team, cell_extents[0]), [=](int i) {
+          // Inside a cell: the right state of its lower face, the left of its upper face.
+          State U_lower;
+          State U_upper;
+          for (int var = 0; var < nvar; ++var) {
+            U_lower[var] = u_right[var][i];
+            U_upper[var] = u_left[var][i + up];
+          }
+          const State source =
+              system.template source<D>(U_lower, U_upper, fixed[i], fixed[i + up], width);
+          for (int var = 0; var < nvar; ++var) {
+            const Real previous = D == 0 ? Real(0) : out[var][i];
+            const Real difference = f[var][i + up] - f[var][i];
+            out[var][i] = previous + source[var] - difference / width;
+          }
+        });
       };
-      M::for_each("fvkokkos::FiniteVolume::cells", mesh.cell_extents(), cell_kernel);
+      M::for_each_row("fvkokkos::FiniteVolume::cells", cell_extents, cell_kernel);
     });
     return dUdt;
   }
@@ -230,16 +245,23 @@ public:
     using Real = RealType;
     const S system = system_;
     const Kokkos::Array<Real, ndim> dx = dx_;
-    const auto rate =
-        M::template field_view<Real>("fvkokkos::FiniteVolume::rate", mesh().cell_extents());
-    const auto kernel = KOKKOS_LAMBDA(const Index<ndim> &cell) {
-      const typename S::State u = load(U, cell);
-      Real sum = 0;
-      for_each_direction<ndim>(
-          [&](auto D) { sum += system.template max_wave_speed<D>(u) / dx[D]; });
-      M::at(rate, cell) = sum;
+    const auto extents = mesh().cell_extents();
+    const auto rate = M::template field_view<Real>("fvkokkos::FiniteVolume::rate", extents);
+    const auto kernel = KOKKOS_LAMBDA(const typename M::RowTeam &team, const Index<ndim> &row) {
+      const auto u = M::template rows<nvar>(U, row);
+      Real *out = M::row(rate, row);
+      Kokkos::parallel_for(Kokkos::TeamVectorRange(team, extents[0]), [=](int i) {
+        typename S::State state;
+        for (int var = 0; var < nvar; ++var) {
+          state[var] = u[var][i];
+        }
+        Real sum = 0;
+        for_each_direction<ndim>(
+            [&](auto D) { sum += system.template max_wave_speed<D>(state) / dx[D]; });
+        out[i] = sum;
+      });
     };
-    M::for_each("fvkokkos::FiniteVolume::max_dt", mesh().cell_extents(), kernel);
+    M::for_each_row("fvkokkos::FiniteVolume::max_dt", extents, kernel);
     return static_cast<Real>(cfl_) / decomposition_.max(rate);
   }
 
@@ -250,32 +272,25 @@ private:
     using M = MeshType;
     const S system = system_;
     const auto cells = static_.cells;
-    auto W =
-        M::template state_view<RealType>("fvkokkos::FiniteVolume::W", nvar, mesh().cell_extents());
-    const auto kernel = KOKKOS_LAMBDA(const Index<ndim> &cell) {
-      store(W, cell, system.to_primitive(load(U, cell), cells.at(cell)));
+    const auto extents = mesh().cell_extents();
+    auto W = M::template state_view<RealType>("fvkokkos::FiniteVolume::W", nvar, extents);
+    const auto kernel = KOKKOS_LAMBDA(const typename M::RowTeam &team, const Index<ndim> &row) {
+      const auto u = M::template rows<nvar>(U, row);
+      const auto w = M::template rows<nvar>(W, row);
+      const auto fixed = cells.row(row);
+      Kokkos::parallel_for(Kokkos::TeamVectorRange(team, extents[0]), [=](int i) {
+        typename S::State state;
+        for (int var = 0; var < nvar; ++var) {
+          state[var] = u[var][i];
+        }
+        const typename S::State primitive = system.to_primitive(state, fixed[i]);
+        for (int var = 0; var < nvar; ++var) {
+          w[var][i] = primitive[var];
+        }
+      });
     };
-    M::for_each("fvkokkos::FiniteVolume::to_primitive", mesh().cell_extents(), kernel);
+    M::for_each_row("fvkokkos::FiniteVolume::to_primitive", extents, kernel);
     return W;
-  }
-
-  /// The `nvar` values at one point.
-  template <class View>
-  KOKKOS_INLINE_FUNCTION static typename S::State load(const View &v, const Index<ndim> &i) {
-    typename S::State state;
-    for (int var = 0; var < nvar; ++var) {
-      state[var] = MeshType::at(v, var, i);
-    }
-    return state;
-  }
-
-  /// Writes the `nvar` values at one point.
-  template <class View>
-  KOKKOS_INLINE_FUNCTION static void store(const View &v, const Index<ndim> &i,
-                                           const typename S::State &state) {
-    for (int var = 0; var < nvar; ++var) {
-      MeshType::at(v, var, i) = state[var];
-    }
   }
 
   static Boundaries<S> checked(const Boundaries<S> &boundaries, const MeshType &mesh) {

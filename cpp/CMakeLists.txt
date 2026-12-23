@@ -21,14 +21,6 @@ target_include_directories(fvkokkos PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(fvkokkos PUBLIC Kokkos::kokkos MPI::MPI_CXX)
 target_compile_options(fvkokkos PUBLIC -Wall -Wextra -Wpedantic -Wshadow)
 
-# Row loops are SIMD: honor `#pragma omp simd`, without the OpenMP runtime, and let sqrt skip
-# errno, which would keep it a scalar call. icpx vectorizes them only with its own flag.
-if(CMAKE_CXX_COMPILER_ID STREQUAL "IntelLLVM")
-  target_compile_options(fvkokkos PUBLIC -fno-math-errno -qopenmp-simd)
-else()
-  target_compile_options(fvkokkos PUBLIC -fno-math-errno -fopenmp-simd)
-endif()
-
 # The driver, mirroring run.py.
 add_executable(run apps/run.cpp)
 target_link_libraries(run PRIVATE fvkokkos)

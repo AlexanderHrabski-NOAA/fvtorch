@@ -114,6 +114,21 @@ TEMPLATE_TEST_CASE_SIG("a uniform state has zero tendency", "", ((int N), N), 1,
   REQUIRE_THAT(dUdt, Approx(std::vector<float>(dUdt.size(), 0.0f)).margin(1e-6));
 }
 
+TEST_CASE("each layer of a 3D state uniform along z has the 2D tendency") {
+  const auto flat = CartesianMesh<2>::whole({5, 4}, {0.5, 1.0}, {0.0, 0.0}, {false, false});
+  const auto deep =
+      CartesianMesh<3>::whole({5, 4, 2}, {0.5, 1.0, 1.0}, {0.0, 0.0, 0.0}, {false, false, false});
+  const auto U = wet_state(5, 4);
+  const StateView<3, float> U_deep("U", 4, 2, 4, 5); // zero velocity along z
+  const auto layers =
+      Kokkos::subview(U_deep, Kokkos::pair(0, 3), Kokkos::ALL, Kokkos::ALL, Kokkos::ALL);
+  Kokkos::deep_copy(Kokkos::subview(layers, Kokkos::ALL, 0, Kokkos::ALL, Kokkos::ALL), U);
+  Kokkos::deep_copy(Kokkos::subview(layers, Kokkos::ALL, 1, Kokkos::ALL, Kokkos::ALL), U);
+  const auto dUdt = finite_volume(deep, ShallowWater<3>())(U_deep);
+  const auto top = Kokkos::subview(dUdt, Kokkos::pair(0, 3), 1, Kokkos::ALL, Kokkos::ALL);
+  REQUIRE_THAT(values(top), Approx(values(finite_volume(flat, ShallowWater<2>())(U))).margin(1e-5));
+}
+
 TEST_CASE("lake at rest over a bump stays at rest") {
   const auto mesh = CartesianMesh<2>::whole({6, 5}, {1.0, 1.0}, {0.0, 0.0}, {false, false});
   const auto fv = finite_volume(mesh, ShallowWater<2, double, Bump>());

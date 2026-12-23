@@ -27,9 +27,9 @@ namespace fvkokkos {
 ///
 /// - bulk helpers (`slab`, `interior`, `ghost`, `edge`), host functions returning subviews,
 ///   for copies into and out of padded arrays;
-/// - row helpers (`for_each_row`, `row_loop`, `rows`, `row`, `stride`), for stencil kernels:
+/// - row helpers (`for_each_row`, `rows`, `row`, `stride`), for stencil kernels:
 ///   pointers to rows of cells contiguous along x, and the stride to the next cell along `D`;
-/// - pointwise helpers (`lower_faces`, `at`, ...), device functions on one physics-order
+/// - pointwise helpers (`at`, `mirror_cells`, ...), device functions on one physics-order
 ///   `Index`, for kernels launched by `for_each`.
 ///
 /// Padded arrays carry `ng` ghost cells along one direction only, since the scheme is
@@ -128,21 +128,6 @@ public:
 
   // Pointwise helpers.
 
-  /// @brief Lower face along `D` of a cell, in a face array with `n + 1` faces.
-  template <int D>
-    requires(0 <= D && D < N)
-  [[nodiscard]] KOKKOS_INLINE_FUNCTION static constexpr Index<N> lower_faces(Index<N> cell) {
-    return cell;
-  }
-
-  /// @brief Upper face along `D` of a cell, in a face array with `n + 1` faces.
-  template <int D>
-    requires(0 <= D && D < N)
-  [[nodiscard]] KOKKOS_INLINE_FUNCTION static constexpr Index<N> upper_faces(Index<N> cell) {
-    cell[D] += 1;
-    return cell;
-  }
-
   /// @brief Interior cell that a ghost cell mirrors across the low (`side = 0`) or high
   /// (`side = 1`) face along `D`: the cell `k` places inside the face for the ghost `k`
   /// places outside it.
@@ -239,71 +224,57 @@ public:
                          PhysicsOrder<F>{f});
   }
 
-  // Rows. A row is the cells or faces contiguous along x at one position in every other
-  // direction. Rows are numbered with y fastest.
+  // Rows. A row is the points contiguous along x at one position in every other direction,
+  // named by the index of its first point.
 
   /// @brief One row's team, passed by `for_each_row`.
   using RowTeam = Kokkos::TeamPolicy<ExecutionSpace>::member_type;
 
-  /// @brief Parallel loop calling `f(team, r)` once for each row `r` within `extents`.
+  /// @brief Parallel loop calling `f(team, row)` once for each row within `extents`, where
+  /// `row` is the `Index` of the row's first point.
   ///
-  /// `f` resolves the row's pointers, then loops over x with `row_loop`.
+  /// `f` resolves the row's pointers, then loops over x with a `Kokkos::TeamVectorRange`.
   template <class F>
   static void for_each_row(const std::string &label, const Index<N> &extents, const F &f) {
     int count = 1;
     for (int d = 1; d < N; ++d) {
       count *= extents[d];
     }
-    const auto kernel = KOKKOS_LAMBDA(const RowTeam &team) { f(team, team.league_rank()); };
-    if constexpr (on_host) {
-      // One thread per row, whose x loop is SIMD.
-      Kokkos::parallel_for(label, Kokkos::TeamPolicy<ExecutionSpace>(count, 1), kernel);
-    } else {
-      Kokkos::parallel_for(label, Kokkos::TeamPolicy<ExecutionSpace>(count, Kokkos::AUTO), kernel);
-    }
-  }
-
-  /// @brief Loop calling `f(i)` for `i` in `[0, n)` along a row: SIMD on a CPU, spread over the
-  /// team's threads and vector lanes on a GPU.
-  ///
-  /// Iterations must be independent: the compiler is told so and does not check.
-  template <class F>
-  KOKKOS_FORCEINLINE_FUNCTION static void row_loop(const RowTeam &team, int n, const F &f) {
-    if constexpr (on_host) {
-#pragma omp simd
-      for (int i = 0; i < n; ++i) {
-        // A call left in the loop prevents SIMD.
-#ifdef __clang__
-        [[clang::always_inline]]
-#endif
-        f(i);
+    const auto kernel = KOKKOS_LAMBDA(const RowTeam &team) {
+      Index<N> row{};
+      int rest = team.league_rank();
+      for (int d = 1; d < N; ++d) {
+        row[d] = rest % extents[d];
+        rest /= extents[d];
       }
-    } else {
-      Kokkos::parallel_for(Kokkos::TeamVectorRange(team, n), f);
-    }
+      f(team, row);
+    };
+    Kokkos::parallel_for(label, Kokkos::TeamPolicy<ExecutionSpace>(count, Kokkos::AUTO), kernel);
   }
 
-  /// @brief Pointers to the start of row `r` of each variable.
+  /// @brief Pointer to point `start` of each variable, to index along its row.
   /// @tparam Nvar Number of variables.
-  /// @param v Contiguous View with extents (nvar, *spatial).
+  /// @param v View with extents (nvar, *spatial), contiguous along x.
+  /// @param start Physics-order index of the point.
   template <int Nvar, class View>
-  [[nodiscard]] KOKKOS_FORCEINLINE_FUNCTION static auto rows(const View &v, int r) {
+  [[nodiscard]] KOKKOS_FORCEINLINE_FUNCTION static auto rows(const View &v, const Index<N> &start) {
     static_assert(View::rank() == N + 1, "expected extents (nvar, *spatial)");
-    KOKKOS_ASSERT(v.span_is_contiguous());
+    KOKKOS_ASSERT(v.stride(N) == 1);
     Kokkos::Array<typename View::pointer_type, Nvar> p{};
     for (int var = 0; var < Nvar; ++var) {
-      p[var] = v.data() + var * v.stride(0) + r * v.extent(N);
+      p[var] = &at(v, var, start);
     }
     return p;
   }
 
-  /// @brief Pointer to the start of row `r` of a field.
-  /// @param v Contiguous View with extents (*spatial).
+  /// @brief Pointer to point `start` of a field, to index along its row.
+  /// @param v View with extents (*spatial), contiguous along x.
+  /// @param start Physics-order index of the point.
   template <class View>
-  [[nodiscard]] KOKKOS_FORCEINLINE_FUNCTION static auto row(const View &v, int r) {
+  [[nodiscard]] KOKKOS_FORCEINLINE_FUNCTION static auto row(const View &v, const Index<N> &start) {
     static_assert(View::rank() == N, "expected extents (*spatial)");
-    KOKKOS_ASSERT(v.span_is_contiguous());
-    return v.data() + r * v.extent(N - 1);
+    KOKKOS_ASSERT(v.stride(N - 1) == 1);
+    return &at(v, start);
   }
 
   /// @brief Distance in memory between neighbors along `D`.
@@ -336,8 +307,6 @@ protected:
       : global_shape_(global_shape), start_(start), shape_(shape), periodic_(periodic) {}
 
 private:
-  static constexpr bool on_host = std::is_same_v<ExecutionSpace, Kokkos::DefaultHostExecutionSpace>;
-
   std::array<int, N> global_shape_;
   std::array<int, N> start_;
   std::array<int, N> shape_;

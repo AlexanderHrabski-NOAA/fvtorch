@@ -97,9 +97,9 @@ public:
       return {MeshBase<N>::at(b, i)};
     }
 
-    /// @brief Values along row `r`.
-    [[nodiscard]] KOKKOS_FORCEINLINE_FUNCTION StaticRow row(int r) const {
-      return {MeshBase<N>::row(b, r)};
+    /// @brief Values along the row from physics-order index `start`.
+    [[nodiscard]] KOKKOS_FORCEINLINE_FUNCTION StaticRow row(const Index<N> &start) const {
+      return {MeshBase<N>::row(b, start)};
     }
 
     /// @brief Calls `f(name, view)` for each field, with the names of the Python mapping.

@@ -73,6 +73,17 @@ Diagnostics, IMEX, and operator splitting are out of scope for now.
 - When static fields admit a steady state (e.g. lake at rest), the System chooses
   primitives that are constant in that state, so reconstruction preserves it exactly.
 
+## Performance
+
+- Write portable code and get performance from the framework. Prefer a native option of
+  Kokkos (C++) or PyTorch (Python) to a hand-written equivalent.
+- No optimization pragmas, compiler-specific attributes, intrinsics, or flags, such as
+  `#pragma omp simd`, `[[clang::always_inline]]`, or `-qopenmp-simd`. Kokkos macros that wrap
+  them, such as `KOKKOS_FORCEINLINE_FUNCTION`, are native options.
+- Optimizations for an architecture are allowed, with their pragmas and flags, such as the
+  target instruction set or a CPU and a GPU path. Use the Kokkos option where one exists, e.g.
+  its `Kokkos_ARCH_*` settings, which supply `-march`.
+
 ## Distributed execution
 
 - Every rank holds only its local block. Meshes use global coordinates. A mesh

@@ -56,13 +56,19 @@ public:
     requires(0 <= D && D < M::ndim && M::ndim == S::ndim)
   void ghost_cells(const WView &W, const S & /*system*/, const M &mesh, int side, int ng,
                    const OutView &out) const {
-    const auto kernel = KOKKOS_LAMBDA(const Index<M::ndim> &g) {
-      const Index<M::ndim> i = mesh.template mirror_cells<D>(g, side, ng);
-      for (int var = 0; var < S::nvar; ++var) {
-        M::at(out, var, g) = M::at(W, var, i) * S::template reflection_sign<D>(var);
-      }
+    const auto extents = mesh.template ghost_extents<D>(ng);
+    const auto kernel = KOKKOS_LAMBDA(const typename M::RowTeam &team, const Index<M::ndim> &row) {
+      const auto ghost = M::template rows<S::nvar>(out, row);
+      const auto inner = M::template rows<S::nvar>(W, mesh.template mirror_cells<D>(row, side, ng));
+      // Across an x face the interior is read backwards.
+      constexpr int step = D == 0 ? -1 : 1;
+      Kokkos::parallel_for(Kokkos::TeamVectorRange(team, extents[0]), [=](int i) {
+        for (int var = 0; var < S::nvar; ++var) {
+          ghost[var][i] = inner[var][step * i] * S::template reflection_sign<D>(var);
+        }
+      });
     };
-    M::for_each("fvkokkos::Reflective::ghost_cells", mesh.template ghost_extents<D>(ng), kernel);
+    M::for_each_row("fvkokkos::Reflective::ghost_cells", extents, kernel);
   }
 
   friend bool operator==(const Reflective &, const Reflective &) = default;
@@ -84,13 +90,19 @@ public:
     requires(0 <= D && D < M::ndim && M::ndim == S::ndim)
   void ghost_cells(const WView &W, const S & /*system*/, const M &mesh, int side, int ng,
                    const OutView &out) const {
-    const auto kernel = KOKKOS_LAMBDA(const Index<M::ndim> &g) {
-      const Index<M::ndim> i = mesh.template edge_cells<D>(g, side);
-      for (int var = 0; var < S::nvar; ++var) {
-        M::at(out, var, g) = M::at(W, var, i);
-      }
+    const auto extents = mesh.template ghost_extents<D>(ng);
+    const auto kernel = KOKKOS_LAMBDA(const typename M::RowTeam &team, const Index<M::ndim> &row) {
+      const auto ghost = M::template rows<S::nvar>(out, row);
+      const auto inner = M::template rows<S::nvar>(W, mesh.template edge_cells<D>(row, side));
+      // Across an x face every ghost cell reads the same cell.
+      constexpr int step = D == 0 ? 0 : 1;
+      Kokkos::parallel_for(Kokkos::TeamVectorRange(team, extents[0]), [=](int i) {
+        for (int var = 0; var < S::nvar; ++var) {
+          ghost[var][i] = inner[var][step * i];
+        }
+      });
     };
-    M::for_each("fvkokkos::ZeroGradient::ghost_cells", mesh.template ghost_extents<D>(ng), kernel);
+    M::for_each_row("fvkokkos::ZeroGradient::ghost_cells", extents, kernel);
   }
 
   friend bool operator==(const ZeroGradient &, const ZeroGradient &) = default;
