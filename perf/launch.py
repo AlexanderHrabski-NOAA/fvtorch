@@ -7,7 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PYTHON = os.environ.get("FVTORCH_PYTHON", str(ROOT / ".venv" / "bin" / "python"))
-CPP = os.environ.get("FVTORCH_CPP", str(ROOT / "cpp" / "build" / "release" / "apps" / "run"))
+CPP = os.environ.get("FVTORCH_CPP", str(ROOT / "cpp" / "build" / "run"))
 RUN_PY = str(ROOT / "run.py")
 PIN = str(ROOT / "perf" / "pin.sh")
 # One task per physical core, bound by Slurm, never on a second hardware thread.

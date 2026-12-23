@@ -4,7 +4,7 @@ Both drivers run the same small 2D dam break with output, and the snapshots of e
 are read with that tree's reader into global numpy arrays and compared within float
 tolerance. Run it from ctest, through ``uv run``:
 
-    uv run python cpp/tests/cross_check.py build/release/apps/run [LAUNCHER ...]
+    uv run python cpp/tests/cross_check.py cpp/build/run [LAUNCHER ...]
 
 where an optional launcher, such as ``mpiexec -n 2``, runs the C++ driver on several ranks.
 """

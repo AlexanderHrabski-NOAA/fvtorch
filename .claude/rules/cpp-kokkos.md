@@ -19,15 +19,16 @@ namespace `fvkokkos`. Classes, methods, and arguments keep their Python names.
 - Environment: `spack env activate fvtorch`. It provides Kokkos 5.3.1 (Serial
   backend, `cxxstd=20`), OpenMPI 5.0.11, mdspan, and Catch2 3.16.
 - Compiler: `clang++` 22.1.8, the same version Kokkos was built with. C++20.
-- Build: CMake with `CMakePresets.json` (debug, release). Use
-  `find_package(Kokkos)`, `find_package(MPI COMPONENTS CXX)`, and
-  `find_package(Catch2 3)`. Pin `MPIEXEC_EXECUTABLE` to the env's OpenMPI `mpiexec`,
-  because Intel MPI's comes first on PATH outside the env.
-- Warnings: `-Wall -Wextra -Wpedantic -Wshadow`, with `-Werror` in the CI preset.
+- Build: one `CMakeLists.txt`, no presets. `configure.sh` runs `ccmake` with a chosen
+  compiler, into `cpp/build`; then `make`. `BUILD_TESTING=OFF` builds the driver alone,
+  without Catch2. Use `find_package(Kokkos)`, `find_package(MPI COMPONENTS CXX)`, and
+  `find_package(Catch2 3)`. Configure with the env active, so MPI is the env's OpenMPI and
+  not Intel MPI.
+- Warnings: `-Wall -Wextra -Wpedantic -Wshadow`.
 - Formatting and lint: clang-format and clang-tidy 22 from the LLVM apt repository
   (`/usr/bin`, not spack). `cpp/.clang-format` is based on LLVM with a 100-column
   limit, matching ruff. The pre-commit hook runs clang-format on `cpp/`. clang-tidy
-  reads the build's `compile_commands.json`, so the presets set
+  reads the build's `compile_commands.json`, so `CMakeLists.txt` sets
   `CMAKE_EXPORT_COMPILE_COMMANDS`. Call `run-clang-tidy-22`, because Intel oneAPI's
   `run-clang-tidy` comes first on PATH. The code stays free of `cpp/.clang-tidy`
   warnings. Fix a finding rather than adding `NOLINT`, and change the config, with a

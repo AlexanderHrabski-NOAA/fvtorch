@@ -1,9 +1,9 @@
 /// @file
 /// @brief Run a 2D circular shallow-water dam break and time the time loop. Mirrors `run.py`.
 ///
-/// Serial:       build/release/apps/run
-/// Distributed:  mpiexec -n 4 build/release/apps/run
-/// With output:  build/release/apps/run --output out --output-interval 0.01
+/// Serial:       build/run
+/// Distributed:  mpiexec -n 4 build/run
+/// With output:  build/run --output out --output-interval 0.01
 #include <array>
 #include <chrono>
 #include <cstddef>

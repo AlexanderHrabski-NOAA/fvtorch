@@ -8,7 +8,8 @@ compiled) and C++ drivers, with the `--profile` regions of both, and a hardware 
 - `ceiling.py`: independent serial copies, to `ceiling.json`.
 - `report.py`: `report.md` and `scaling.png` from the two.
 - `launch.py`, `pin.sh`: laptop (`mpiexec`/`torchrun`, pinned) or Slurm (`srun`) launch.
-- `ursa.sbatch`: the study as one Ursa job.
+- `ursa.sbatch`, `gaea.sbatch`: the study as one job on Ursa or Gaea C6. The header of
+  `gaea.sbatch` gives the setup there.
 
 ## Ursa setup (CPU)
 
@@ -50,14 +51,13 @@ Build in `/scratch3` or `/scratch4` under your project (not backed up; keep the 
    source <spack>/share/spack/setup-env.sh && spack env activate fvtorch
    module load intel-oneapi-compilers hpcx-mpi
    cd cpp
-   cmake --preset release -DCMAKE_CXX_COMPILER=icpx -DMPIEXEC_EXECUTABLE="$(which mpiexec)"
-   cmake --build --preset release -j 8 --target run
-   ldd build/release/apps/run | grep libmpi   # should be the HPC-X library
+   ./configure.sh icpx -DBUILD_TESTING=OFF   # in ccmake: c to configure, then g to generate
+   make -C build -j 8
+   ldd build/run | grep libmpi   # should be the HPC-X library
    ```
 
-   The overrides replace the preset's `clang++`, which Ursa lacks, and its `mpiexec` in the
-   spack env. Delete `cpp/build/release` first if it was configured with another compiler
-   or MPI.
+   Delete `cpp/build` first if it was configured with another compiler or MPI. If `ccmake`
+   is not found, `module load cmake`.
 
 4. A small check, in a debug job (30 min limit). It exercises both drivers and the launch:
 

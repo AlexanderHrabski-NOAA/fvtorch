@@ -21,13 +21,12 @@ as a performance baseline. Its conventions are in `.claude/rules/cpp-kokkos.md`.
 
 - `spack env activate fvtorch` — Kokkos, OpenMPI and Catch2 (build with `clang++`)
 
-Run the rest from `cpp/`, where `CMakePresets.json` lives; presets are `debug` and
-`release`, built in `cpp/build/<preset>`.
+Run the rest from `cpp/`.
 
-- `cmake --preset release` / `cmake --build --preset release` — configure / build
-- `ctest --preset release` — tests, including the MPI tests
-- `mpiexec -n 4 build/release/apps/run` — the driver; use the env's OpenMPI `mpiexec`
-- `clang-format -i` / `run-clang-tidy-22 -p build/debug` — format (also run by the pre-commit hook) / lint
+- `./configure.sh [compiler] [cmake options]` / `make -C build -j 8` — configure in `ccmake` / build
+- `ctest --test-dir build` — tests, including the MPI tests
+- `mpiexec -n 4 build/run` — the driver; use the env's OpenMPI `mpiexec`
+- `clang-format -i` / `run-clang-tidy-22 -p build` — format (also run by the pre-commit hook) / lint
 
 ## Conventions
 
