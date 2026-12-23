@@ -27,7 +27,7 @@ namespace fvkokkos {
 ///
 /// - bulk helpers (`slab`, `interior`, `ghost`, `edge`), host functions returning subviews,
 ///   for copies into and out of padded arrays;
-/// - row helpers (`for_each_row`, `rows`, `row`, `stride`), for stencil kernels:
+/// - row helpers (`for_each_row`, `row_loop`, `rows`, `row`, `stride`), for stencil kernels:
 ///   pointers to rows of cells contiguous along x, and the stride to the next cell along `D`;
 /// - pointwise helpers (`at`, `mirror_cells`, ...), device functions on one physics-order
 ///   `Index`, for kernels launched by `for_each`.
@@ -233,7 +233,7 @@ public:
   /// @brief Parallel loop calling `f(team, row)` once for each row within `extents`, where
   /// `row` is the `Index` of the row's first point.
   ///
-  /// `f` resolves the row's pointers, then loops over x with a `Kokkos::TeamVectorRange`.
+  /// `f` resolves the row's pointers, then loops over x with `row_loop`.
   template <class F>
   static void for_each_row(const std::string &label, const Index<N> &extents, const F &f) {
     int count = 1;
@@ -249,7 +249,33 @@ public:
       }
       f(team, row);
     };
-    Kokkos::parallel_for(label, Kokkos::TeamPolicy<ExecutionSpace>(count, Kokkos::AUTO), kernel);
+    if constexpr (on_host) {
+      // One thread per row, whose x loop is SIMD.
+      Kokkos::parallel_for(label, Kokkos::TeamPolicy<ExecutionSpace>(count, 1), kernel);
+    } else {
+      Kokkos::parallel_for(label, Kokkos::TeamPolicy<ExecutionSpace>(count, Kokkos::AUTO), kernel);
+    }
+  }
+
+  /// @brief Loop calling `f(i)` for `i` in `[0, n)` along a row: SIMD on a CPU, spread over the
+  /// team's threads and vector lanes on a GPU.
+  ///
+  /// Iterations must be independent: the compiler is told so and does not check.
+  template <class F>
+  KOKKOS_FORCEINLINE_FUNCTION static void row_loop(const RowTeam &team, int n, const F &f) {
+    if constexpr (on_host) {
+      // TeamVectorRange leaves this loop scalar with clang, several times slower.
+#pragma omp simd
+      for (int i = 0; i < n; ++i) {
+        // A call left in the loop prevents SIMD.
+#ifdef __clang__
+        [[clang::always_inline]]
+#endif
+        f(i);
+      }
+    } else {
+      Kokkos::parallel_for(Kokkos::TeamVectorRange(team, n), f);
+    }
   }
 
   /// @brief Pointer to point `start` of each variable, to index along its row.
@@ -307,6 +333,8 @@ protected:
       : global_shape_(global_shape), start_(start), shape_(shape), periodic_(periodic) {}
 
 private:
+  static constexpr bool on_host = std::is_same_v<ExecutionSpace, Kokkos::DefaultHostExecutionSpace>;
+
   std::array<int, N> global_shape_;
   std::array<int, N> start_;
   std::array<int, N> shape_;

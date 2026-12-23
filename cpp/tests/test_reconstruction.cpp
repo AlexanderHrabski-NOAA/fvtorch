@@ -38,7 +38,7 @@ face_states(const R &reconstruction, const M &mesh, const ConstStateView<M::ndim
     const auto w = M::template rows<Nvar>(W, row);
     const auto l = M::template rows<Nvar>(left, row);
     const auto h = M::template rows<Nvar>(right, row);
-    Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nx), [=](int i) {
+    M::row_loop(team, nx, [=](int i) {
       for (int var = 0; var < Nvar; ++var) {
         Stencil<float, R::ng> stencil{};
         for (int k = 0; k < 2 * R::ng; ++k) {

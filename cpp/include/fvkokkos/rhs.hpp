@@ -180,7 +180,7 @@ public:
         const auto u_left = M::template rows<nvar>(U_left, row);
         const auto u_right = M::template rows<nvar>(U_right, row);
         const auto fixed = faces.row(row);
-        Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nx), [=](int i) {
+        M::row_loop(team, nx, [=](int i) {
           State W_left;
           State W_right;
           for (int var = 0; var < nvar; ++var) {
@@ -214,7 +214,7 @@ public:
         const auto u_right = M::template rows<nvar>(U_right, row);
         const auto fixed = faces.row(row);
         const auto out = M::template rows<nvar>(dUdt, row);
-        Kokkos::parallel_for(Kokkos::TeamVectorRange(team, cell_extents[0]), [=](int i) {
+        M::row_loop(team, cell_extents[0], [=](int i) {
           // Inside a cell: the right state of its lower face, the left of its upper face.
           State U_lower;
           State U_upper;
@@ -250,7 +250,7 @@ public:
     const auto kernel = KOKKOS_LAMBDA(const typename M::RowTeam &team, const Index<ndim> &row) {
       const auto u = M::template rows<nvar>(U, row);
       Real *out = M::row(rate, row);
-      Kokkos::parallel_for(Kokkos::TeamVectorRange(team, extents[0]), [=](int i) {
+      M::row_loop(team, extents[0], [=](int i) {
         typename S::State state;
         for (int var = 0; var < nvar; ++var) {
           state[var] = u[var][i];
@@ -278,7 +278,7 @@ private:
       const auto u = M::template rows<nvar>(U, row);
       const auto w = M::template rows<nvar>(W, row);
       const auto fixed = cells.row(row);
-      Kokkos::parallel_for(Kokkos::TeamVectorRange(team, extents[0]), [=](int i) {
+      M::row_loop(team, extents[0], [=](int i) {
         typename S::State state;
         for (int var = 0; var < nvar; ++var) {
           state[var] = u[var][i];

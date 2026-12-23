@@ -62,7 +62,7 @@ public:
       const auto inner = M::template rows<S::nvar>(W, mesh.template mirror_cells<D>(row, side, ng));
       // Across an x face the interior is read backwards.
       constexpr int step = D == 0 ? -1 : 1;
-      Kokkos::parallel_for(Kokkos::TeamVectorRange(team, extents[0]), [=](int i) {
+      M::row_loop(team, extents[0], [=](int i) {
         for (int var = 0; var < S::nvar; ++var) {
           ghost[var][i] = inner[var][step * i] * S::template reflection_sign<D>(var);
         }
@@ -96,7 +96,7 @@ public:
       const auto inner = M::template rows<S::nvar>(W, mesh.template edge_cells<D>(row, side));
       // Across an x face every ghost cell reads the same cell.
       constexpr int step = D == 0 ? 0 : 1;
-      Kokkos::parallel_for(Kokkos::TeamVectorRange(team, extents[0]), [=](int i) {
+      M::row_loop(team, extents[0], [=](int i) {
         for (int var = 0; var < S::nvar; ++var) {
           ghost[var][i] = inner[var][step * i];
         }

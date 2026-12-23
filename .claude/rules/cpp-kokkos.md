@@ -28,8 +28,9 @@ whole-array operations. See "Kernels".
   not Intel MPI.
 - Warnings: `-Wall -Wextra -Wpedantic -Wshadow`.
 - Optimization flags come from the build type and from Kokkos, whose `Kokkos_ARCH_*` setting
-  supplies the instruction set. `CMakeLists.txt` adds none, by the "Performance" rules of
-  `design.md`.
+  supplies the instruction set. `CMakeLists.txt` adds only what `row_loop` needs:
+  `-fno-math-errno`, or `sqrt` stays a scalar call, and `-fopenmp-simd`, which honors
+  `#pragma omp simd` without the OpenMP runtime (`-qopenmp-simd` for icpx).
 - Formatting and lint: clang-format and clang-tidy 22 from the LLVM apt repository
   (`/usr/bin`, not spack). `cpp/.clang-format` is based on LLVM with a 100-column
   limit, matching ruff. The pre-commit hook runs clang-format on `cpp/`. clang-tidy
@@ -134,7 +135,7 @@ The face kernel of `FiniteVolume::tendency` is the reference:
 const auto face_kernel = KOKKOS_LAMBDA(const typename M::RowTeam &team, const Index<ndim> &row) {
   const auto w = M::template rows<nvar>(padded, row); // one pointer per variable
   const auto f = M::template rows<nvar>(F, row);
-  Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nx), [=](int i) {
+  M::row_loop(team, nx, [=](int i) {
     // read w[var][i + k * s], call the physics on values, write f[var][i]
   });
 };
@@ -142,15 +143,16 @@ M::for_each_row("fvkokkos::FiniteVolume::faces", face_extents, face_kernel);
 ```
 
 1. **Rows are the unit of work.** A kernel that runs every stage launches over rows and
-   loops over x inside, two nested levels of parallelism. x is contiguous, and
-   `TeamVectorRange` spreads it over the team's threads and vector lanes on a GPU.
+   loops over x inside, two nested levels of parallelism. x is contiguous, so `row_loop` is
+   SIMD on a CPU and spreads over the team's threads and vector lanes on a GPU.
 2. **Resolve addressing once per row.** Get the pointers and the stride `s` along `D` from the
    mesh before the x loop. Inside it, index only `p[i]` and `p[i + k * s]`: no View access,
    `Index`, or axis logic.
 3. **Memory in the loop body, physics in functions.** The loop body reads into local values,
    calls the physics, and writes the results. Limiters, reconstructions, conversions, fluxes,
    and sources take and return values (`Real`, `State`), never pointers, Views, or meshes.
-   That keeps the access pattern visible to the reader and the compiler. Gathering static fields through `StaticRow` is the exception.
+   Accesses hidden in a nested function can lose the no-alias promise of `row_loop` and
+   silently turn the loop scalar. Gathering static fields through `StaticRow` is the exception.
 4. **No pass-through layers.** The loop body calls the physics directly. Do not add load,
    store, or forwarding helpers.
 5. **Straight-line x loops.** Iterations are independent. No branch on data, early exit,
@@ -160,9 +162,13 @@ M::for_each_row("fvkokkos::FiniteVolume::faces", face_extents, face_kernel);
    reductions over contiguous data, rows for stencils, and `Mesh::for_each` for setup and other
    code that is not hot. Use more of Kokkos (deeper nesting, scratch memory, `Kokkos::simd`)
    where a kernel gains from it.
-7. **Time hot kernels**, with clang and icpx, before and after changing them. Whether a loop
-   vectorizes is up to the compiler: do not force it with a pragma, attribute, or flag. To
-   vectorize explicitly, use `Kokkos::simd`.
+7. **Check that hot kernels vectorize** with clang, and time them before and after a change.
+   clang warns "loop not vectorized" when a row loop fails; treat that as an error.
+   `-Rpass-analysis=loop-vectorize` gives the reason.
+8. **`row_loop` is the one exception to native options** (`design.md`, "Performance"). Its host
+   path is a loop with `#pragma omp simd` and a forced inline of the body, because
+   `TeamVectorRange` leaves the loop scalar with clang and makes `tendency` 4 to 5 times slower.
+   Do not write either in a kernel.
 
 Raw pointers live only inside a kernel. Views own memory and cross every function and component
 boundary.
@@ -207,7 +213,8 @@ The physics components are device functions on the values at one cell or face.
   - Bulk, on the host: `slab<D>`, `interior<D>`, `ghost<D>`, and `edge<D>` return
     subviews, for `deep_copy` when padding, filling ghosts, and packing halos.
   - Rows, on the device: `for_each_row(label, extents, f)` launches `f(team, row)`, where `row`
-    is the `Index` of the row's first point. The x loop is a plain `Kokkos::TeamVectorRange`.
+    is the `Index` of the row's first point, and `row_loop(team, n, f)` calls `f(i)`
+    along x. On a CPU a team is one thread.
     `rows<Nvar>(view, start)` gives a pointer per variable to the point `start`, `row(field,
     start)` does so for a field, and `stride<D>(view)` is the distance to the next point along
     `D`. The View must be contiguous along x, as ghost slabs are. A row is named by its index,
@@ -359,8 +366,8 @@ The `System` concept requires:
 
 - Python names stay snake_case. Types and concepts are PascalCase. Physics symbols are
   fine as names (`U`, `W`, `h`, `dx`).
-- No host loops over cells. Loops over directions, variables, and stencil points are
-  fine, and are unrolled when their bounds are compile-time.
+- No host loops over cells outside `row_loop`. Loops over directions, variables, and
+  stencil points are fine, and are unrolled when their bounds are compile-time.
 - Every MPI handle has an RAII owner. No raw `new` or `delete`.
 - A kernel longer than one line is a named local, `const auto kernel = KOKKOS_LAMBDA(...)
   {...};`, passed to the launch. clang-format mangles a multi-line `KOKKOS_LAMBDA` written

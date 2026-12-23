@@ -77,12 +77,15 @@ Diagnostics, IMEX, and operator splitting are out of scope for now.
 
 - Write portable code and get performance from the framework. Prefer a native option of
   Kokkos (C++) or PyTorch (Python) to a hand-written equivalent.
-- No optimization pragmas, compiler-specific attributes, intrinsics, or flags, such as
-  `#pragma omp simd`, `[[clang::always_inline]]`, or `-qopenmp-simd`. Kokkos macros that wrap
-  them, such as `KOKKOS_FORCEINLINE_FUNCTION`, are native options.
+- Avoid optimization pragmas and compiler-specific attributes, intrinsics, and flags. Use one
+  only where it is substantially faster than the native option in a measured run, keep it in
+  one place behind a helper, and say there why it is needed. Kokkos macros that wrap them,
+  such as `KOKKOS_FORCEINLINE_FUNCTION`, are native options.
 - Optimizations for an architecture are allowed, with their pragmas and flags, such as the
   target instruction set or a CPU and a GPU path. Use the Kokkos option where one exists, e.g.
   its `Kokkos_ARCH_*` settings, which supply `-march`.
+- clang is the compiler that C++ performance is judged and tuned with. icpx is a data point:
+  its results are worth reporting, but do not drive changes to the code.
 
 ## Distributed execution
 

@@ -198,9 +198,8 @@ TEST_CASE("row loops visit every point once, at its physics-order index") {
   const StateView<3, float> v("v", 1, 2, 2, 3);
   const auto kernel = KOKKOS_LAMBDA(const CartesianMesh<3>::RowTeam &team, const Index<3> &row) {
     const auto p = CartesianMesh<3>::rows<1>(v, row);
-    Kokkos::parallel_for(Kokkos::TeamVectorRange(team, 3), [=](int i) {
-      p[0][i] += static_cast<float>(100 * row[2] + 10 * row[1] + i);
-    });
+    CartesianMesh<3>::row_loop(
+        team, 3, [=](int i) { p[0][i] += static_cast<float>(100 * row[2] + 10 * row[1] + i); });
   };
   CartesianMesh<3>::for_each_row("visit", {3, 2, 2}, kernel);
   REQUIRE(values(v) == std::vector<float>{0, 1, 2, 10, 11, 12, 100, 101, 102, 110, 111, 112});
