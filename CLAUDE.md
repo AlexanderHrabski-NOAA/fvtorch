@@ -16,8 +16,8 @@ Always run Python through `uv run`. Do not use the system Python.
 
 ## C++ mirror
 
-`cpp/` is a C++20/Kokkos/MPI mirror of the solver with the same architecture, kept
-as a performance baseline. Its conventions are in `.claude/rules/cpp-kokkos.md`.
+`cpp/` is a C++20/Kokkos/MPI mirror of the solver with the same components
+and numerics, kept as a performance baseline. Its conventions are in `.claude/rules/cpp-kokkos.md`.
 
 - `spack env activate fvtorch` — Kokkos, OpenMPI and Catch2 (build with `clang++`)
 
@@ -31,5 +31,5 @@ Run the rest from `cpp/`.
 ## Conventions
 
 Architecture, code style, tensor conventions, and documentation rules are in
-`.claude/rules/` and apply to all work; `code-style.md` covers Python and
-`cpp-kokkos.md` covers `cpp/`. Ask before adding a dependency.
+`.claude/rules/` and apply to all work; `code-style.md` covers both
+languages, then Python; `cpp-kokkos.md` covers `cpp/`. Ask before adding a dependency.

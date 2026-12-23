@@ -1,11 +1,23 @@
 ---
 paths:
   - "**/*.py"
+  - "cpp/**"
 ---
 
 # Code style
 
-Python code style. The C++ mirror's style is in `cpp-kokkos.md`.
+## Both languages
+
+- Code reads like the numerics. A reader should find the loop or array operation, the stencil,
+  and the scheme without following calls through several files.
+- The components of `design.md` are the architecture. Any further abstraction must earn its
+  place, with a second real use or a clear gain in readability. Prefer a function to a class.
+- No pass-through layers: a function that only forwards to another is removed.
+- Write in the idiom of the language. Python works on whole tensors, C++ on rows and values.
+  Neither copies the other's structure inside a component.
+- Measure before claiming that code is fast, or complicating it to make it fast.
+
+The rest of this file is for Python. The rest of the C++ style is in `cpp-kokkos.md`.
 
 Ruff owns formatting, import order, and lint. These rules cover what it cannot.
 

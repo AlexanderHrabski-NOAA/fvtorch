@@ -170,16 +170,38 @@ public:
       const auto U_right =
           M::template state_view<Real>("fvkokkos::FiniteVolume::U_right", nvar, face_extents);
       const auto faces = fields.faces[D];
-      const auto face_kernel = KOKKOS_LAMBDA(const Index<ndim> &face) {
-        const auto states = reconstruction.template interface_states<D, nvar>(padded, mesh, face);
-        const auto point = faces.at(face);
-        const State left = system.to_conservative(states.left, point);
-        const State right = system.to_conservative(states.right, point);
-        store(F, face, riemann.template flux<D>(system, left, right));
-        store(U_left, face, left);
-        store(U_right, face, right);
+      const int nx = face_extents[0];
+      const auto s = M::template stride<D>(padded);
+      const auto face_kernel = KOKKOS_LAMBDA(const typename M::RowTeam &team, int r) {
+        // Padded by ng along D, so w[var][i] is the lowest cell of face i's stencil.
+        const auto w = M::template rows<nvar>(padded, r);
+        const auto f = M::template rows<nvar>(F, r);
+        const auto u_left = M::template rows<nvar>(U_left, r);
+        const auto u_right = M::template rows<nvar>(U_right, r);
+        const auto fixed = faces.row(r);
+        M::row_loop(team, nx, [=](int i) {
+          State W_left;
+          State W_right;
+          for (int var = 0; var < nvar; ++var) {
+            Stencil<Real, ng> stencil{};
+            for (int k = 0; k < 2 * ng; ++k) {
+              stencil[k] = w[var][i + k * s];
+            }
+            const auto values = reconstruction.interface_states(stencil);
+            W_left[var] = values.left;
+            W_right[var] = values.right;
+          }
+          const State left = system.to_conservative(W_left, fixed[i]);
+          const State right = system.to_conservative(W_right, fixed[i]);
+          const State flux = riemann.template flux<D>(system, left, right);
+          for (int var = 0; var < nvar; ++var) {
+            f[var][i] = flux[var];
+            u_left[var][i] = left[var];
+            u_right[var][i] = right[var];
+          }
+        });
       };
-      M::for_each("fvkokkos::FiniteVolume::faces", face_extents, face_kernel);
+      M::for_each_row("fvkokkos::FiniteVolume::faces", face_extents, face_kernel);
 
       const Real width = dx[D];
       const auto cell_kernel = KOKKOS_LAMBDA(const Index<ndim> &cell) {

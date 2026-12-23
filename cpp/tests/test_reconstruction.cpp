@@ -14,11 +14,11 @@
 using Catch::Matchers::Approx;
 using fvkokkos::CartesianMesh;
 using fvkokkos::ConstStateView;
-using fvkokkos::Index;
 using fvkokkos::Minmod;
 using fvkokkos::MUSCL;
 using fvkokkos::PiecewiseConstant;
 using fvkokkos::StateView;
+using fvkokkos::Stencil;
 using fvkokkos::testing::filled;
 using fvkokkos::testing::values;
 
@@ -31,14 +31,25 @@ face_states(const R &reconstruction, const M &mesh, const ConstStateView<M::ndim
   const auto extents = mesh.template face_extents<D>();
   const auto left = M::template state_view<float>("left", Nvar, extents);
   const auto right = M::template state_view<float>("right", Nvar, extents);
-  const auto kernel = KOKKOS_LAMBDA(const Index<M::ndim> &face) {
-    const auto states = reconstruction.template interface_states<D, Nvar>(W, mesh, face);
-    for (int var = 0; var < Nvar; ++var) {
-      M::at(left, var, face) = states.left[var];
-      M::at(right, var, face) = states.right[var];
-    }
+  const int nx = extents[0];
+  const auto s = M::template stride<D>(W);
+  const auto kernel = KOKKOS_LAMBDA(const typename M::RowTeam &team, int r) {
+    const auto w = M::template rows<Nvar>(W, r);
+    const auto l = M::template rows<Nvar>(left, r);
+    const auto h = M::template rows<Nvar>(right, r);
+    M::row_loop(team, nx, [=](int i) {
+      for (int var = 0; var < Nvar; ++var) {
+        Stencil<float, R::ng> stencil{};
+        for (int k = 0; k < 2 * R::ng; ++k) {
+          stencil[k] = w[var][i + k * s];
+        }
+        const auto values = reconstruction.interface_states(stencil);
+        l[var][i] = values.left;
+        h[var][i] = values.right;
+      }
+    });
   };
-  M::for_each("face_states", extents, kernel);
+  M::for_each_row("face_states", extents, kernel);
   return {left, right};
 }
 

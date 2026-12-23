@@ -18,6 +18,7 @@
 using Catch::Matchers::Approx;
 using Catch::Matchers::WithinRel;
 using fvkokkos::CartesianMesh;
+using fvkokkos::FieldView;
 using fvkokkos::Index;
 using fvkokkos::StateView;
 using fvkokkos::testing::filled;
@@ -32,10 +33,6 @@ template <class View> std::vector<std::size_t> extents(const View &v) {
   }
   return e;
 }
-
-template <int Offset>
-concept face_stencil_reaches =
-    requires(Index<1> face) { CartesianMesh<1>::face_stencil<0, 2, Offset>(face); };
 
 } // namespace
 
@@ -178,25 +175,40 @@ TEST_CASE("an edge wider than the block is rejected") {
   REQUIRE_THROWS_AS(mesh.edge<0>(block, 0, 5), std::invalid_argument);
 }
 
-// With 4 cells and 2 ghosts per side, faces 0 to 4 sit between padded cells 1 to 6.
-TEST_CASE("left and right cells straddle each face") {
-  REQUIRE(CartesianMesh<1>::left_cells<0, 2>({0}) == Index<1>{1});
-  REQUIRE(CartesianMesh<1>::right_cells<0, 2>({0}) == Index<1>{2});
-  REQUIRE(CartesianMesh<1>::left_cells<0, 2>({4}) == Index<1>{5});
-  REQUIRE(CartesianMesh<1>::right_cells<0, 2>({4}) == Index<1>{6});
+TEST_CASE("each row starts at x = 0, with y fastest among the rows") {
+  // Extents (nvar, nz, ny, nx).
+  const StateView<3, float> v("v", 2, 2, 3, 2);
+  const auto start = CartesianMesh<3>::rows<2>(v, 4); // z = 1, y = 1
+  REQUIRE(start[0] == &v(0, 1, 1, 0));
+  REQUIRE(start[1] == &v(1, 1, 1, 0));
 }
 
-TEST_CASE("face stencil counts cells outward from each face") {
-  REQUIRE(CartesianMesh<1>::face_stencil<0, 2, -2>({0}) == Index<1>{0});
-  REQUIRE(CartesianMesh<1>::face_stencil<0, 2, 1>({0}) == Index<1>{3});
-  REQUIRE(CartesianMesh<1>::face_stencil<0, 2, -2>({4}) == Index<1>{4});
-  REQUIRE(CartesianMesh<1>::face_stencil<0, 2, 1>({4}) == Index<1>{7});
+TEST_CASE("the only row of a 1D array starts at its first cell") {
+  const StateView<1, float> v("v", 2, 4);
+  const auto start = CartesianMesh<1>::rows<2>(v, 0);
+  REQUIRE(start[1] == &v(1, 0));
 }
 
-TEST_CASE("a face stencil offset beyond the ghosts is rejected") {
-  STATIC_REQUIRE(face_stencil_reaches<1>);
-  STATIC_REQUIRE_FALSE(face_stencil_reaches<2>);
-  STATIC_REQUIRE_FALSE(face_stencil_reaches<-3>);
+TEST_CASE("the row of a field starts at x = 0") {
+  const FieldView<2, float> v("v", 3, 4);
+  REQUIRE(CartesianMesh<2>::row(v, 2) == &v(2, 0));
+}
+
+TEST_CASE("strides step to the next cell along each direction") {
+  const StateView<3, float> v("v", 1, 5, 4, 3);
+  REQUIRE(CartesianMesh<3>::stride<0>(v) == 1);
+  REQUIRE(CartesianMesh<3>::stride<1>(v) == 3);
+  REQUIRE(CartesianMesh<3>::stride<2>(v) == 12);
+}
+
+TEST_CASE("row loops visit every cell of a block once") {
+  const StateView<3, float> v("v", 1, 2, 2, 3);
+  const auto kernel = KOKKOS_LAMBDA(const CartesianMesh<3>::RowTeam &team, int r) {
+    const auto p = CartesianMesh<3>::rows<1>(v, r);
+    CartesianMesh<3>::row_loop(team, 3, [=](int i) { p[0][i] += static_cast<float>(10 * r + i); });
+  };
+  CartesianMesh<3>::for_each_row("visit", {3, 2, 2}, kernel);
+  REQUIRE(values(v) == std::vector<float>{0, 1, 2, 10, 11, 12, 20, 21, 22, 30, 31, 32});
 }
 
 TEST_CASE("lower and upper faces bracket each cell") {

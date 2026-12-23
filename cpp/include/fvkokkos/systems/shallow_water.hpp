@@ -78,6 +78,15 @@ public:
     Real b;
   };
 
+  /// @brief Static fields along one row, indexed by the position along x.
+  struct StaticRow {
+    /// @brief Bottom elevation.
+    const Real *b;
+
+    /// @brief Values at position `i`.
+    [[nodiscard]] KOKKOS_FORCEINLINE_FUNCTION StaticPoint operator[](int i) const { return {b[i]}; }
+  };
+
   /// @brief The named static fields on one set of points, each with extents (*spatial).
   struct Fields {
     /// @brief Bottom elevation.
@@ -86,6 +95,11 @@ public:
     /// @brief Values at physics-order index `i`.
     [[nodiscard]] KOKKOS_INLINE_FUNCTION StaticPoint at(const Index<N> &i) const {
       return {MeshBase<N>::at(b, i)};
+    }
+
+    /// @brief Values along row `r`.
+    [[nodiscard]] KOKKOS_FORCEINLINE_FUNCTION StaticRow row(int r) const {
+      return {MeshBase<N>::row(b, r)};
     }
 
     /// @brief Calls `f(name, view)` for each field, with the names of the Python mapping.

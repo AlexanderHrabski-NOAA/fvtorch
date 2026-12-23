@@ -10,9 +10,11 @@ for the distributed solver. `design.md` stays authoritative for both trees. This
 maps each of its rules onto C++ and lists the deliberate deviations. A design change
 lands in both trees, or the gap is recorded here.
 
-The mirror is read side by side with the Python. There is one header per Python module
-with the same name (`mesh.hpp`, `rhs.hpp`, `systems/shallow_water.hpp`, ...), in
-namespace `fvkokkos`. Classes, methods, and arguments keep their Python names.
+The mirror keeps the architecture: the same components with the same roles and names, the
+same numerics, and the same results. There is one header per Python module with the same
+name (`mesh.hpp`, `rhs.hpp`, `systems/shallow_water.hpp`, ...), in namespace `fvkokkos`.
+Inside a component, signatures and loops follow C++ and Kokkos practice, not the Python's
+whole-array operations. See "Kernels".
 
 ## Toolchain and layout
 
@@ -25,6 +27,9 @@ namespace `fvkokkos`. Classes, methods, and arguments keep their Python names.
   `find_package(Catch2 3)`. Configure with the env active, so MPI is the env's OpenMPI and
   not Intel MPI.
 - Warnings: `-Wall -Wextra -Wpedantic -Wshadow`.
+- Vectorization flags, set in `CMakeLists.txt`: `-fno-math-errno`, or `sqrt` stays a scalar
+  call; and `-fopenmp-simd`, which honors `#pragma omp simd` without the OpenMP runtime. icpx
+  needs `-qopenmp-simd` instead, because it does not vectorize row loops with the former.
 - Formatting and lint: clang-format and clang-tidy 22 from the LLVM apt repository
   (`/usr/bin`, not spack). `cpp/.clang-format` is based on LLVM with a 100-column
   limit, matching ruff. The pre-commit hook runs clang-format on `cpp/`. clang-tidy
@@ -102,8 +107,8 @@ namespace `fvkokkos`. Classes, methods, and arguments keep their Python names.
 - **Directions and axes.** Only `MeshBase` maps a direction to an axis
   (`axis(d) = N - d`). No other code writes an axis number, a `Kokkos::pair` slice, or
   View extents in axis order. Kernels index points by `Index<N>` (`Kokkos::Array<int, N>`)
-  in physics order (x first). Kernel code uses the mesh's `for_each`, `at`, and
-  pointwise index helpers, never a raw `MDRangePolicy`.
+  in physics order (x first), or by row and position along x. Kernels launch and address
+  memory through the mesh's helpers, never a raw `MDRangePolicy` or `TeamPolicy`.
 
 ### GPU readiness
 
@@ -119,6 +124,49 @@ namespace `fvkokkos`. Classes, methods, and arguments keep their Python names.
 - The regions `run --profile` reports are `fvkokkos::ScopedRegion`s (Kokkos profiling
   regions): `fvkokkos::halo_post`, `halo_wait`, `max`, and `tendency`. The driver times
   them through the Kokkos Tools push/pop-region callbacks, so any Kokkos tool sees them too.
+
+## Kernels
+
+A kernel reads like the numerics: the loop, the stencil, and the scheme are in plain sight.
+The face kernel of `FiniteVolume::tendency` is the reference:
+
+```cpp
+const auto face_kernel = KOKKOS_LAMBDA(const typename M::RowTeam &team, int r) {
+  const auto w = M::template rows<nvar>(padded, r); // one pointer per variable
+  const auto f = M::template rows<nvar>(F, r);
+  M::row_loop(team, nx, [=](int i) {
+    // read w[var][i + k * s], call the physics on values, write f[var][i]
+  });
+};
+M::for_each_row("fvkokkos::FiniteVolume::faces", face_extents, face_kernel);
+```
+
+1. **Rows are the unit of work.** A kernel that runs every stage launches over rows and
+   loops over x inside, two nested levels of parallelism. x is contiguous, so `row_loop` is
+   SIMD on a CPU and spreads over team threads and vector lanes on a GPU.
+2. **Resolve addressing once per row.** Get the pointers and the stride `s` along `D` from the
+   mesh before the x loop. Inside it, index only `p[i]` and `p[i + k * s]`: no View access,
+   `Index`, or axis logic.
+3. **Memory in the loop body, physics in functions.** The loop body reads into local values,
+   calls the physics, and writes the results. Limiters, reconstructions, conversions, fluxes,
+   and sources take and return values (`Real`, `State`), never pointers, Views, or meshes.
+   Accesses hidden in a nested function can lose the no-alias promise of `row_loop` and
+   silently turn the loop scalar. Gathering static fields through `StaticRow` is the exception.
+4. **No pass-through layers.** The loop body calls the physics directly. Do not add load,
+   store, or forwarding helpers.
+5. **Straight-line x loops.** Iterations are independent. No branch on data, early exit,
+   allocation, or call that cannot be inlined. Loops over variables and stencil points have
+   compile-time bounds.
+6. **Use the simplest launch that fits.** A flat `RangePolicy` for elementwise updates and
+   reductions over contiguous data, rows for stencils, and `Mesh::for_each` for setup and other
+   code that is not hot. Use more of Kokkos (deeper nesting, scratch memory, `Kokkos::simd`)
+   where a kernel gains from it.
+7. **Check that hot kernels vectorize**, with clang and icpx, and time them. clang warns "loop
+   not vectorized" when a row loop fails; treat that as an error. `-Rpass-analysis=loop-vectorize`
+   and `-qopt-report=3` give the reason.
+
+Raw pointers live only inside a kernel. Views own memory and cross every function and component
+boundary.
 
 ## Components
 
@@ -137,8 +185,8 @@ namespace `fvkokkos`. Classes, methods, and arguments keep their Python names.
 | `output` | concept `Output`, `OutputBase`, `Checkpoints` (MPI-IO snapshots) |
 | `simulation` | `Simulation<Rhs, Integrator>` |
 
-Components are pointwise device functions on one cell's or face's state. `FiniteVolume`
-composes them into a few fused kernels per direction.
+The physics components are device functions on the values at one cell or face.
+`FiniteVolume` composes them into a few kernels per direction.
 
 ### runtime
 
@@ -156,14 +204,17 @@ composes them into a few fused kernels per direction.
 - `std::array` members, plus `block`, `physical`, and `placement`. `block` is in
   `CartesianMesh`, which validates.
 - The direction is a template parameter `D` wherever it touches a View axis.
-- The Python slices split into two kinds of helper, with the Python names:
+- The Python slices split into three kinds of helper:
   - Bulk, on the host: `slab<D>`, `interior<D>`, `ghost<D>`, and `edge<D>` return
     subviews, for `deep_copy` when padding, filling ghosts, and packing halos.
-  - Pointwise, on the device: `face_stencil<D, Ng, Offset>`, `left_cells`,
-    `right_cells`, `lower_faces`, and `upper_faces` map one `Index<N>` to another inside
-    fused kernels. An out-of-range offset fails to compile. `mirror_cells<D>` and
-    `edge_cells<D>` map a ghost-slab index to the interior cell a boundary condition
-    copies.
+  - Rows, on the device: `rows<Nvar>(view, r)` gives a pointer per variable to the start of
+    row `r`, `row(field, r)` does so for a field, and `stride<D>(view)` is the distance to the
+    next cell along `D`. Rows need a contiguous View and are numbered with y fastest.
+    `for_each_row(label, extents, f)` launches `f(team, r)`, and `row_loop(team, n, f)` calls
+    `f(i)` along x. On a CPU a team is one thread.
+  - Pointwise, on the device: `lower_faces<D>`, `upper_faces<D>`, `mirror_cells<D>`, and
+    `edge_cells<D>` map one `Index<N>` to another. The last two map a ghost-slab index to the
+    interior cell a boundary condition copies.
 - `at(view, var, i)` reads a View at a physics-order index. `for_each(label, extents, f)`
   calls `f(Index<N>)` over an `MDRangePolicy<Rank<N>>`. `state_view` and `field_view`
   allocate from physics-order extents (`cell_extents`, `face_extents<D>`,
@@ -182,7 +233,8 @@ The `System` concept requires:
 - `static constexpr int ndim` and `nvar`, and `State = Kokkos::Array<Real, nvar>`;
 - a `StaticFields` struct of named Views: rank `N` on cells, and one per direction on
   faces. It replaces the string map and the leading length-1 axis;
-- a `StaticPoint` holding the values at one point, gathered by `Fields::at(i)`, and
+- a `StaticPoint` holding the values at one point, gathered by `Fields::at(i)` or, along a
+  row, by `Fields::row(r)[i]`, and
   `Fields::for_each_named(f)`, which calls `f(name, view)` per field for output;
 - pointwise `to_primitive`, `to_conservative`, `flux<D>`, `max_wave_speed<D>`,
   `reflection_sign<D>(var)`, and `source<D>`;
@@ -190,10 +242,9 @@ The `System` concept requires:
 
 ### reconstruction
 
-- `static constexpr int ng`, and a pointwise `interface_states<D, Nvar>(W, mesh, face)`
-  returning `FaceStates<Real, Nvar>` (`left`, `right`). It reads the `2 * ng` cells
-  around one face of a View padded along `D`, through the mesh's `face_stencil`. `nvar`
-  is a template parameter because a reconstruction knows nothing about the system.
+- `static constexpr int ng`, and `interface_states(w)`, which maps a `Stencil`, one variable in the
+  `2 * ng` cells around a face, lowest first, to `FaceValues<Real>` (`left`, `right`). The
+  kernel gathers the values, so a reconstruction knows no mesh, direction, or system.
 - Limiters are branch-free functors, such as `Minmod`.
 
 ### riemann
@@ -241,7 +292,7 @@ The `System` concept requires:
   `dx`), so class template argument deduction composes it from its components.
 - Per direction `D`, `tendency` runs three steps:
   - Pad `W` along `D` with halos or boundary ghosts.
-  - A face kernel reconstructs, converts back to conservative, and writes the Riemann
+  - A face kernel, over rows, reconstructs, converts back to conservative, and writes the Riemann
     flux and both face states.
   - A cell kernel adds the source minus the flux difference.
 - Each face value is computed exactly once. This keeps the scheme exactly conservative
@@ -305,11 +356,16 @@ The `System` concept requires:
 - Static fields are named structs without the length-1 variable axis.
 - Snapshots are MPI-IO files, not DCP.
 
+## Deviations from "Kernels"
+
+- `FiniteVolume`'s cell, `to_primitive`, and `max_dt` kernels run every stage or step but are
+  pointwise, through `for_each`, `load`, and `store`. Convert one to rows when changing it.
+
 ## Code style
 
 - Python names stay snake_case. Types and concepts are PascalCase. Physics symbols are
   fine as names (`U`, `W`, `h`, `dx`).
-- No host loops over cells. Loops over directions, variables, and stencil points are
+- No host loops over cells outside `row_loop`. Loops over directions, variables, and stencil points are
   fine, and are unrolled when their bounds are compile-time.
 - Every MPI handle has an RAII owner. No raw `new` or `delete`.
 - A kernel longer than one line is a named local, `const auto kernel = KOKKOS_LAMBDA(...)

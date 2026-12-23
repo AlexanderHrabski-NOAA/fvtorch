@@ -23,12 +23,14 @@ namespace fvkokkos {
 ///
 /// The state has extents (nvar, *spatial) with x fastest, so direction `d` (x=0, y=1, ...)
 /// is View axis `N - d`. This class is the only place that translates a direction to an
-/// axis. It hands out two kinds of helper so no other code writes one:
+/// axis. It hands out three kinds of helper so no other code writes one:
 ///
 /// - bulk helpers (`slab`, `interior`, `ghost`, `edge`), host functions returning subviews,
 ///   for copies into and out of padded arrays;
-/// - pointwise helpers (`face_stencil`, `lower_faces`, `at`, ...), device functions on one
-///   physics-order `Index`, for fused kernels.
+/// - row helpers (`for_each_row`, `row_loop`, `rows`, `row`, `stride`), for stencil kernels:
+///   pointers to rows of cells contiguous along x, and the stride to the next cell along `D`;
+/// - pointwise helpers (`lower_faces`, `at`, ...), device functions on one physics-order
+///   `Index`, for kernels launched by `for_each`.
 ///
 /// Padded arrays carry `ng` ghost cells along one direction only, since the scheme is
 /// unsplit and never needs corner ghosts. Geometry is left to derived classes.
@@ -125,31 +127,6 @@ public:
   }
 
   // Pointwise helpers.
-
-  /// @brief Cell `Offset` places from a face along `D`, in an array padded by `Ng`.
-  ///
-  /// Offset -1 is the cell to the left (lower along `D`) of the face and 0 the cell to the
-  /// right. An offset past the ghost cells does not compile.
-  /// @param face Face index, with `n + 1` faces along `D`.
-  /// @return Index into the padded array.
-  template <int D, int Ng, int Offset>
-    requires(0 <= D && D < N && -Ng <= Offset && Offset < Ng)
-  [[nodiscard]] KOKKOS_INLINE_FUNCTION static constexpr Index<N> face_stencil(Index<N> face) {
-    face[D] += Ng + Offset;
-    return face;
-  }
-
-  /// @brief Cell to the left of a face along `D`, in an array padded by `Ng`.
-  template <int D, int Ng>
-  [[nodiscard]] KOKKOS_INLINE_FUNCTION static constexpr Index<N> left_cells(Index<N> face) {
-    return face_stencil<D, Ng, -1>(face);
-  }
-
-  /// @brief Cell to the right of a face along `D`, in an array padded by `Ng`.
-  template <int D, int Ng>
-  [[nodiscard]] KOKKOS_INLINE_FUNCTION static constexpr Index<N> right_cells(Index<N> face) {
-    return face_stencil<D, Ng, 0>(face);
-  }
 
   /// @brief Lower face along `D` of a cell, in a face array with `n + 1` faces.
   template <int D>
@@ -262,6 +239,82 @@ public:
                          PhysicsOrder<F>{f});
   }
 
+  // Rows. A row is the cells or faces contiguous along x at one position in every other
+  // direction. Rows are numbered with y fastest.
+
+  /// @brief One row's team, passed by `for_each_row`.
+  using RowTeam = Kokkos::TeamPolicy<ExecutionSpace>::member_type;
+
+  /// @brief Parallel loop calling `f(team, r)` once for each row `r` within `extents`.
+  ///
+  /// `f` resolves the row's pointers, then loops over x with `row_loop`.
+  template <class F>
+  static void for_each_row(const std::string &label, const Index<N> &extents, const F &f) {
+    int count = 1;
+    for (int d = 1; d < N; ++d) {
+      count *= extents[d];
+    }
+    const auto kernel = KOKKOS_LAMBDA(const RowTeam &team) { f(team, team.league_rank()); };
+    if constexpr (on_host) {
+      // One thread per row, whose x loop is SIMD.
+      Kokkos::parallel_for(label, Kokkos::TeamPolicy<ExecutionSpace>(count, 1), kernel);
+    } else {
+      Kokkos::parallel_for(label, Kokkos::TeamPolicy<ExecutionSpace>(count, Kokkos::AUTO), kernel);
+    }
+  }
+
+  /// @brief Loop calling `f(i)` for `i` in `[0, n)` along a row: SIMD on a CPU, spread over the
+  /// team's threads and vector lanes on a GPU.
+  ///
+  /// Iterations must be independent: the compiler is told so and does not check.
+  template <class F>
+  KOKKOS_FORCEINLINE_FUNCTION static void row_loop(const RowTeam &team, int n, const F &f) {
+    if constexpr (on_host) {
+#pragma omp simd
+      for (int i = 0; i < n; ++i) {
+        // A call left in the loop prevents SIMD.
+#ifdef __clang__
+        [[clang::always_inline]]
+#endif
+        f(i);
+      }
+    } else {
+      Kokkos::parallel_for(Kokkos::TeamVectorRange(team, n), f);
+    }
+  }
+
+  /// @brief Pointers to the start of row `r` of each variable.
+  /// @tparam Nvar Number of variables.
+  /// @param v Contiguous View with extents (nvar, *spatial).
+  template <int Nvar, class View>
+  [[nodiscard]] KOKKOS_FORCEINLINE_FUNCTION static auto rows(const View &v, int r) {
+    static_assert(View::rank() == N + 1, "expected extents (nvar, *spatial)");
+    KOKKOS_ASSERT(v.span_is_contiguous());
+    Kokkos::Array<typename View::pointer_type, Nvar> p{};
+    for (int var = 0; var < Nvar; ++var) {
+      p[var] = v.data() + var * v.stride(0) + r * v.extent(N);
+    }
+    return p;
+  }
+
+  /// @brief Pointer to the start of row `r` of a field.
+  /// @param v Contiguous View with extents (*spatial).
+  template <class View>
+  [[nodiscard]] KOKKOS_FORCEINLINE_FUNCTION static auto row(const View &v, int r) {
+    static_assert(View::rank() == N, "expected extents (*spatial)");
+    KOKKOS_ASSERT(v.span_is_contiguous());
+    return v.data() + r * v.extent(N - 1);
+  }
+
+  /// @brief Distance in memory between neighbors along `D`.
+  /// @param v View with extents (nvar, *spatial).
+  template <int D, class View>
+    requires(0 <= D && D < N)
+  [[nodiscard]] KOKKOS_FORCEINLINE_FUNCTION static std::ptrdiff_t stride(const View &v) {
+    static_assert(View::rank() == N + 1, "expected extents (nvar, *spatial)");
+    return static_cast<std::ptrdiff_t>(v.stride(axis(D)));
+  }
+
   /// @brief Mean of each cell's `2^N` corner values.
   /// @param V Values at the vertices, extents (nvar, *vertices) with `n + 1` per direction.
   /// @return Extents (nvar, *spatial).
@@ -283,6 +336,8 @@ protected:
       : global_shape_(global_shape), start_(start), shape_(shape), periodic_(periodic) {}
 
 private:
+  static constexpr bool on_host = std::is_same_v<ExecutionSpace, Kokkos::DefaultHostExecutionSpace>;
+
   std::array<int, N> global_shape_;
   std::array<int, N> start_;
   std::array<int, N> shape_;
