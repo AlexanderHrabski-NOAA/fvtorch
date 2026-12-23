@@ -4,7 +4,8 @@
 #
 #   sbatch --export=NONE -A <project> perf/ursa.sbatch
 #
-# Override the sweep with exported variables, e.g. RANKS="1 2 4" sbatch ...
+# Override the sweep or the modules with exported variables, submitting without
+# --export=NONE, which would drop them: RANKS="1 2 4" sbatch -A <project> perf/ursa.sbatch
 #SBATCH --job-name=fvtorch-perf
 #SBATCH --partition=u1-compute
 #SBATCH --qos=batch
@@ -17,9 +18,15 @@
 set -euo pipefail
 cd "$SLURM_SUBMIT_DIR"
 
-# Same environment as the build: Kokkos, OpenMPI and the compilers of the spack env.
+# Same environment as the build: Kokkos and clang++ from the spack env, MPI from HPC-X.
 source "${SPACK_SETUP:-$HOME/spack/share/spack/setup-env.sh}"
 spack env activate fvtorch
+source "$MODULESHOME/init/bash"
+module load ${MODULES:-gcc hpcx-mpi}
+module list 2>&1
+
+# sbatch --export=NONE is inherited by srun; the ranks need this environment.
+export SLURM_EXPORT_ENV=ALL
 
 RANKS=${RANKS:-"1 2 4 8 16 32 64 128 192 384"}
 STRONG_N=${STRONG_N:-"512 2048"}
