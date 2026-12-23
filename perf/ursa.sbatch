@@ -18,12 +18,15 @@
 set -euo pipefail
 cd "$SLURM_SUBMIT_DIR"
 
-# Same environment as the build: Kokkos and clang++ from the spack env, MPI from HPC-X.
+# Same environment as the build: Kokkos from the spack env, icpx and HPC-X from modules.
 source "${SPACK_SETUP:-$HOME/spack/share/spack/setup-env.sh}"
 spack env activate fvtorch
 source "$MODULESHOME/init/bash"
-module load ${MODULES:-gcc hpcx-mpi}
+module load ${MODULES:-intel-oneapi-compilers hpcx-mpi}
 module list 2>&1
+
+# torch.compile builds with $CXX and passes GCC flags, which icpx rejects.
+export CXX=g++
 
 # sbatch --export=NONE is inherited by srun; the ranks need this environment.
 export SLURM_EXPORT_ENV=ALL
